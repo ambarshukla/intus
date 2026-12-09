@@ -885,3 +885,62 @@ connection itself has company-wide access, the same "row scope and column
 capability are independent, and here a third layer (BI-tool RLS on top of
 platform RLS) is independent too" shape D-029 already established one layer
 down.
+
+## D-035 — Fabric is driven over REST with a user's device-code sign-in, not a service principal (2026-12-09)
+
+**Decision.** `intus-fabric` signs in once with the Microsoft Entra ID device-code flow
+as a public client (the Azure CLI's well-known client id, which is pre-authorised for
+the Fabric, Storage and SQL resources), then refreshes tokens silently from a cache
+encrypted with the operating system's user store. One sign-in covers all three
+resources. Every call runs with the signed-in user's own permissions.
+
+**Alternatives considered.** (a) A service principal with a client secret: the right
+answer for unattended CI deployment, and the plan for that step, but for a person at a
+laptop it adds an app registration, a secret to rotate and Fabric tenant settings that
+allow service principals, with nothing gained. (b) The Azure CLI itself
+(`az account get-access-token`): same tokens, but one more large install for three
+scopes. (c) `azure-identity`: heavier, and its interactive credentials wrap the same
+`msal` calls used here directly.
+
+**Consequences.** No secret exists anywhere, and no tenant id is written to the repo
+(the `organizations` authority lets the account choose its tenant). CI cannot use this
+path; deployment from GitHub Actions will need a service principal or workload
+identity federation when it comes.
+
+## D-036 — Notebooks address the lakehouse by OneLake path, with no default lakehouse attached (2026-12-09)
+
+**Decision.** Both notebooks build `abfss://<workspace name>@onelake.dfs.fabric.microsoft.com/lh_intus.Lakehouse/...`
+from the running workspace's name and read and write Delta by path. Their metadata
+declares no dependencies.
+
+**Alternatives considered.** Attaching `lh_intus` as each notebook's default lakehouse,
+which allows `saveAsTable("bronze.x")` and plain Spark SQL table names. But the
+attachment is stored as workspace and lakehouse ids inside the notebook definition, so
+the same file differs between dev and prod and needs id substitution at deploy time
+(the job `fabric-cicd`'s parameter file does). Path addressing makes the file identical
+in every workspace that has a lakehouse called `lh_intus`.
+
+**Consequences.** Verified live: tables written under `Tables/bronze/` and
+`Tables/silver/` register in those schemas and appear in the SQL analytics endpoint
+(after a metadata refresh; see BUILD_LOG). A test fails if a notebook gains an id or a
+hard-coded workspace name. If later work needs Spark SQL over table names, revisit this
+together with deployment parameterisation.
+
+## D-037 — On Fabric, Spark types the data and the warehouse models it (2026-12-09)
+
+**Decision.** Silver in the lakehouse is the extract typed and nothing more: same rows,
+duplicates kept, every column cast, any lossy cast fails the run. Business rules,
+data-quality exceptions, surrogate keys, SCD2 and the reporting views go in a Fabric
+Warehouse, in T-SQL, reading silver across databases.
+
+**Alternatives considered.** (a) Port Databricks silver/gold to Fabric Spark: Databricks
+SQL features the port relies on (`QUALIFY`, SQL UDFs, `read_files()`) are absent in
+open-source Spark, so it would be a second rewrite of the same logic, and it would leave
+out the warehouse half of Fabric. (b) Do the typing in T-SQL too (staging as strings in
+the warehouse, as Postgres does): workable, but casting once in Spark gives the warehouse
+typed inputs and gives the lakehouse a layer of its own worth querying.
+
+**Consequences.** The Postgres transforms (`warehouse/transform/`) are the source for
+the warehouse port, minus their casts. The cast-loss check in silver is the guarantee
+that removing those casts loses nothing: Postgres's `::date` fails loudly on bad input,
+and Spark's default casts do not.

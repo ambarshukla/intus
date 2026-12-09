@@ -20,7 +20,8 @@ PGDB   ?= intus
 
 .PHONY: help sync fmt lint test check generate catalog clean \
         up down psql db-status db-clean migrate load build dq-score warehouse \
-        land deploy-job run-job parity
+        land deploy-job run-job parity \
+        fabric-login fabric-status fabric-setup fabric-deploy fabric-upload fabric-build
 
 # Two traps here, both of which have bitten on the sibling project:
 #  -h        MAKEFILE_LIST is "Makefile .env" (from -include above), and grep
@@ -35,15 +36,16 @@ sync: ## install/refresh the workspace virtualenv from uv.lock
 	uv sync
 
 fmt: ## format all Python in place
-	uv run ruff format gen warehouse lakehouse
+	uv run ruff format gen warehouse lakehouse fabric
 
 lint: ## ruff format check + lint (what CI runs)
-	uv run ruff format --check gen warehouse lakehouse && uv run ruff check gen warehouse lakehouse
+	uv run ruff format --check gen warehouse lakehouse fabric && uv run ruff check gen warehouse lakehouse fabric
 
 test: ## run every test suite
 	cd gen && uv run pytest
 	cd warehouse && uv run pytest
 	cd lakehouse && uv run pytest
+	cd fabric && uv run pytest
 
 check: lint test ## lint and test — the pre-commit gate
 
@@ -112,3 +114,32 @@ run-job: ## run the lakehouse build now (needs deploy-job to have run against a 
 parity: ## compare intus.gold.* against the legacy warehouse's reporting.* views (needs DATABRICKS_HOST + a live Postgres)
 	@test -n "$(DATABRICKS_HOST)" || { echo "DATABRICKS_HOST not set — copy .env.example to .env and fill it in"; exit 1; }
 	cd lakehouse && uv run intus-lakehouse parity
+
+# --------------------------------------------------------------------------
+# Microsoft Fabric (INTUS_FABRIC_WORKSPACE / INTUS_FABRIC_CAPACITY in .env)
+# The capacity must be resumed first; every command except login/status
+# checks and refuses to run against a paused one.
+# --------------------------------------------------------------------------
+
+# Full-scale extract by default: the Fabric port is checked against the
+# manifest of whatever directory is uploaded, so any scale works.
+FABRIC_DATA ?= data/raw-full
+FABRIC = cd fabric && uv run intus-fabric
+
+fabric-login: ## sign in to Fabric with a device code (once; the token cache refreshes itself)
+	$(FABRIC) login
+
+fabric-status: ## signed-in user, capacity state, workspace items
+	$(FABRIC) status
+
+fabric-setup: ## create the Fabric workspace on the capacity, if missing
+	$(FABRIC) setup
+
+fabric-deploy: ## create/update the lakehouse and notebooks from fabric/workspace/
+	$(FABRIC) deploy
+
+fabric-upload: ## verify FABRIC_DATA against its manifest and upload it to OneLake
+	$(FABRIC) upload --data ../$(FABRIC_DATA)
+
+fabric-build: ## run the bronze then silver notebooks
+	$(FABRIC) run nb_bronze nb_silver

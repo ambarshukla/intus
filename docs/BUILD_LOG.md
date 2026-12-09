@@ -2,6 +2,46 @@
 
 Newest first. One entry per merged change; what was built and what was learned.
 
+## 2026-12-09 — Fabric port, part 1: lakehouse bronze and silver on Microsoft Fabric
+
+New workspace member `fabric/`: a lakehouse `lh_intus` (schemas enabled) and two Spark
+notebooks, `nb_bronze` (CSV → all-string Delta, row counts checked against the manifest)
+and `nb_silver` (the same rows, typed, failing on any value a cast nulls or rounds).
+Items live in `fabric/workspace/` in the folder layout Fabric's Git integration writes;
+a small Python package signs in (D-035), creates the workspace, deploys the items,
+uploads the extract to OneLake and runs the notebooks, all over REST. Design split:
+Spark types, the warehouse (next) models (D-037).
+
+**Predictions recorded before the first live run, then checked:**
+
+| Prediction | Result |
+|---|---|
+| Workspace (with `capacityId`) and schema-enabled lakehouse create via the API | ✅ |
+| Fabric accepts Git-format notebook definitions, `.platform` included | ✅ |
+| 136 MB upload to OneLake takes 1–3 minutes | ❌ faster: 142 MB in 45 s |
+| Tables written by path under `Tables/bronze/` register in a `bronze` schema with no default lakehouse attached (D-036) | ✅ |
+| 12/12 bronze row counts equal the manifest; zero silver cast loss | ✅ |
+
+Notebook runs on an F2 capacity took 76 s (bronze) and 77 s (silver), Spark session
+start included. Verified independently of the notebooks' own checks, over ODBC against
+the lakehouse's SQL analytics endpoint: **24/24 tables match the manifest** (948,645
+`usage_daily` rows, 520,402 AI events), and silver column types are as declared.
+
+**Found live:**
+- **The SQL analytics endpoint lags OneLake.** Straight after silver finished, the
+  endpoint listed 1 of 12 silver tables although all 12 were in OneLake. The
+  `refreshMetadata` API on the SQL endpoint synced them at once. Anything reading the
+  lakehouse through SQL right after a Spark write (the warehouse build, next) must
+  refresh first.
+- **The endpoint's collation is case-sensitive**: `information_schema.tables` is an
+  invalid object name; `INFORMATION_SCHEMA.TABLES` works.
+- **An assumption corrected before commit.** A first look at the extract showed six
+  decimal places in `bonus_target_pct` and `storage_gb`, against `numeric(5,4)` and
+  `numeric(12,3)` in Postgres, which suggested Postgres was rounding. Checked value by
+  value: the generator pads to six places (`0.500000`) and the significant digits fit,
+  so nothing rounds. Silver keeps the written scale anyway, so its cast is lossless
+  by construction.
+
 ## 2026-07-28 — Phase 5: the Power BI semantic model, DAX, RLS roles, and the exec dashboard, built and screenshotted
 
 Power BI Desktop's file format isn't something to hand-author blind, so this

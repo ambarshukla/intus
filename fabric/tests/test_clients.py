@@ -1,0 +1,140 @@
+"""The REST and OneLake clients, against a scripted fake session."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass, field
+
+import pytest
+
+from intus_fabric.api import FabricClient, FabricError
+from intus_fabric.onelake import (
+    ManifestMismatchError,
+    OneLakeWriter,
+    verify_extract,
+)
+
+
+@dataclass
+class FakeResponse:
+    status_code: int
+    body: object = None
+    headers: dict = field(default_factory=dict)
+
+    @property
+    def content(self) -> bytes:
+        return b"" if self.body is None else json.dumps(self.body).encode()
+
+    @property
+    def text(self) -> str:
+        return self.content.decode()
+
+    def json(self):
+        return self.body
+
+
+class FakeSession:
+    """Returns queued responses in order and records every request."""
+
+    def __init__(self, responses: list[FakeResponse]):
+        self.responses = list(responses)
+        self.calls: list[tuple[str, str, dict]] = []
+
+    def request(self, method, url, **kwargs):
+        self.calls.append((method, url, kwargs))
+        return self.responses.pop(0)
+
+
+def _client(responses):
+    session = FakeSession(responses)
+    return FabricClient(lambda: "t", session=session, sleep=lambda _s: None), session
+
+
+def test_throttled_call_is_retried_after_the_advertised_delay():
+    client, session = _client(
+        [FakeResponse(429, headers={"Retry-After": "1"}), FakeResponse(200, {"value": []})]
+    )
+    assert client.find_workspace("x") is None
+    assert len(session.calls) == 2
+
+
+def test_long_running_create_returns_the_operation_result():
+    client, session = _client(
+        [
+            FakeResponse(200, {"value": []}),  # no existing workspace
+            FakeResponse(200, {"value": [{"displayName": "cap", "id": "c1", "state": "Active"}]}),
+            FakeResponse(202, headers={"x-ms-operation-id": "op1", "Retry-After": "0"}),
+            FakeResponse(200, {"status": "Running"}),
+            FakeResponse(200, {"status": "Succeeded"}),
+            FakeResponse(200, {"id": "w1"}),
+        ]
+    )
+    assert client.ensure_workspace("ws", "cap") == "w1"
+    assert session.calls[2][2]["json"] == {"displayName": "ws", "capacityId": "c1"}
+    assert session.calls[-1][1].endswith("/operations/op1/result")
+
+
+def test_failed_operation_raises():
+    client, _ = _client(
+        [
+            FakeResponse(200, {"value": []}),
+            FakeResponse(202, headers={"x-ms-operation-id": "op1"}),
+            FakeResponse(200, {"status": "Failed", "error": {"message": "nope"}}),
+        ]
+    )
+    with pytest.raises(FabricError, match="nope"):
+        client.ensure_lakehouse("w1", "lh")
+
+
+def test_notebook_failure_surfaces_its_reason():
+    client, _ = _client(
+        [
+            FakeResponse(202, headers={"Location": "https://api.fabric.microsoft.com/v1/job/1"}),
+            FakeResponse(200, {"status": "InProgress"}),
+            FakeResponse(200, {"status": "Failed", "failureReason": {"message": "cast loss"}}),
+        ]
+    )
+    with pytest.raises(FabricError, match="cast loss"):
+        client.run_notebook("w1", "n1", poll_seconds=0)
+
+
+def test_http_error_raises_with_status():
+    client, _ = _client([FakeResponse(403, {"message": "forbidden"})])
+    with pytest.raises(FabricError, match="403"):
+        client.get("/workspaces")
+
+
+def _extract(tmp_path, content=b"a,b\n1,2\n", recorded=None):
+    (tmp_path / "t.csv").write_bytes(content)
+    digest = recorded or hashlib.sha256(content).hexdigest()
+    manifest = {"files": [{"dataset": "t", "path": "t.csv", "rows": 1, "sha256": digest}]}
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return tmp_path
+
+
+def test_extract_matching_its_manifest_verifies(tmp_path):
+    assert [f.dataset for f in verify_extract(_extract(tmp_path))] == ["t"]
+
+
+def test_tampered_extract_is_refused_before_upload(tmp_path):
+    with pytest.raises(ManifestMismatchError, match="sha256"):
+        verify_extract(_extract(tmp_path, recorded="0" * 64))
+
+
+def test_upload_is_create_append_flush_at_the_final_length(tmp_path, monkeypatch):
+    monkeypatch.setattr("intus_fabric.onelake.CHUNK_BYTES", 3)
+    path = tmp_path / "f.csv"
+    path.write_bytes(b"abcdefg")  # 3 + 3 + 1 bytes
+    session = FakeSession([FakeResponse(201)] * 5)
+    writer = OneLakeWriter("w1", "l1", token_provider=lambda: "t", session=session)
+    assert writer.upload(path, "Files/landing/raw/f.csv") == 7
+    queries = [url.split("?")[1] for _m, url, _k in session.calls]
+    assert queries == [
+        "resource=file",
+        "action=append&position=0",
+        "action=append&position=3",
+        "action=append&position=6",
+        "action=flush&position=7",
+    ]
+    assert session.calls[0][1].startswith("https://onelake.dfs.fabric.microsoft.com/w1/l1/")

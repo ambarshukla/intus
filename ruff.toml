@@ -12,6 +12,8 @@ src = [
     "warehouse/tests",
     "lakehouse/src",
     "lakehouse/tests",
+    "fabric/src",
+    "fabric/tests",
 ]
 
 [lint]
