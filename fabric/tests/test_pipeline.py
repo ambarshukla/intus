@@ -17,6 +17,7 @@ from intus_fabric.deploy import (
     item_folders,
     references,
     resolve_references,
+    shortcut_requests,
 )
 
 PIPELINE_DIR = WORKSPACE_DIR / "pl_intus_build.DataPipeline"
@@ -96,11 +97,25 @@ class FakeClient:
     def warehouse_server(self, workspace_id, warehouse_id):
         return "x.datawarehouse.fabric.microsoft.com"
 
+    def connections(self):
+        return [
+            {
+                "id": "c1",
+                "displayName": "intus-adls-landing",
+                "connectionDetails": {"path": "https://acct.dfs.core.windows.net/landing"},
+            }
+        ]
+
+    def upsert_shortcut(self, workspace_id, item_id, body):
+        self.calls.append(("Shortcut", f"{body['path']}/{body['name']}"))
+        self.shortcuts = [*getattr(self, "shortcuts", []), body]
+        return body
+
 
 def test_deploy_orders_items_and_resolves_pipeline_references():
     client = FakeClient()
     deploy(client, "w1")
-    types = [item_type for item_type, _ in client.calls]
+    types = [item_type for item_type, _ in client.calls if item_type != "Shortcut"]
     assert types == sorted(types, key=["Lakehouse", "Notebook", "DataPipeline"].index)
     content = client.payloads["pl_intus_build"]["pipeline-content.json"].decode()
     assert "{{" not in content
@@ -109,3 +124,34 @@ def test_deploy_orders_items_and_resolves_pipeline_references():
     # Notebook bytes go up unchanged: they carry no references.
     source = (WORKSPACE_DIR / "nb_silver.Notebook" / "notebook-content.py").read_bytes()
     assert client.payloads["nb_silver"]["notebook-content.py"] == source
+
+
+SHORTCUTS = WORKSPACE_DIR / "lh_intus.Lakehouse" / "shortcuts.metadata.json"
+
+
+def test_landing_shortcut_points_at_the_adls_raw_folder_by_reference():
+    text = SHORTCUTS.read_text(encoding="utf-8")
+    assert not GUID.search(text)
+    assert "core.windows.net" not in text  # the account comes from the connection
+    (shortcut,) = json.loads(text)
+    assert (shortcut["path"], shortcut["name"]) == ("/Files/landing", "raw")
+    assert shortcut["target"]["adlsGen2"]["subpath"] == "/landing/raw"
+
+
+def test_shortcut_file_becomes_api_bodies():
+    (body,) = shortcut_requests(json.loads(SHORTCUTS.read_text(encoding="utf-8")))
+    assert body["path"] == "Files/landing"
+    assert set(body["target"]) == {"adlsGen2"}
+
+
+def test_deploy_creates_the_shortcut_with_resolved_connection():
+    client = FakeClient()
+    deployed = deploy(client, "w1")
+    assert deployed["lh_intus.Lakehouse/Files/landing/raw"] == "shortcut"
+    (body,) = client.shortcuts
+    assert body["target"]["adlsGen2"]["connectionId"] == "c1"
+    assert body["target"]["adlsGen2"]["location"] == "https://acct.dfs.core.windows.net"
+    # The lakehouse exists before its shortcut is created.
+    assert client.calls.index(("Lakehouse", "lh_intus")) < client.calls.index(
+        ("Shortcut", "Files/landing/raw")
+    )

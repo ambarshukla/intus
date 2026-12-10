@@ -4,46 +4,16 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass, field
 
 import pytest
 
+from fakes import FakeResponse, FakeSession
 from intus_fabric.api import FabricClient, FabricError
 from intus_fabric.onelake import (
+    DfsWriter,
     ManifestMismatchError,
-    OneLakeWriter,
     verify_extract,
 )
-
-
-@dataclass
-class FakeResponse:
-    status_code: int
-    body: object = None
-    headers: dict = field(default_factory=dict)
-
-    @property
-    def content(self) -> bytes:
-        return b"" if self.body is None else json.dumps(self.body).encode()
-
-    @property
-    def text(self) -> str:
-        return self.content.decode()
-
-    def json(self):
-        return self.body
-
-
-class FakeSession:
-    """Returns queued responses in order and records every request."""
-
-    def __init__(self, responses: list[FakeResponse]):
-        self.responses = list(responses)
-        self.calls: list[tuple[str, str, dict]] = []
-
-    def request(self, method, url, **kwargs):
-        self.calls.append((method, url, kwargs))
-        return self.responses.pop(0)
 
 
 def _client(responses):
@@ -169,7 +139,7 @@ def test_upload_is_create_append_flush_at_the_final_length(tmp_path, monkeypatch
     path = tmp_path / "f.csv"
     path.write_bytes(b"abcdefg")  # 3 + 3 + 1 bytes
     session = FakeSession([FakeResponse(201)] * 5)
-    writer = OneLakeWriter("w1", "l1", token_provider=lambda: "t", session=session)
+    writer = DfsWriter.for_lakehouse("w1", "l1", token_provider=lambda: "t", session=session)
     assert writer.upload(path, "Files/landing/raw/f.csv") == 7
     queries = [url.split("?")[1] for _m, url, _k in session.calls]
     assert queries == [
@@ -180,3 +150,49 @@ def test_upload_is_create_append_flush_at_the_final_length(tmp_path, monkeypatch
         "action=flush&position=7",
     ]
     assert session.calls[0][1].startswith("https://onelake.dfs.fabric.microsoft.com/w1/l1/")
+
+
+def test_existing_workspace_identity_is_reused():
+    identity = {"applicationId": "a", "servicePrincipalId": "p"}
+    client, session = _client([FakeResponse(200, {"id": "w1", "workspaceIdentity": identity})])
+    assert client.ensure_workspace_identity("w1") == identity
+    assert len(session.calls) == 1
+
+
+def test_missing_workspace_identity_is_provisioned_once():
+    identity = {"applicationId": "a", "servicePrincipalId": "p"}
+    client, session = _client(
+        [
+            FakeResponse(200, {"id": "w1"}),
+            FakeResponse(200, {}),  # provisionIdentity finished synchronously
+            FakeResponse(200, {"id": "w1", "workspaceIdentity": identity}),
+        ]
+    )
+    assert client.ensure_workspace_identity("w1") == identity
+    assert session.calls[1][1].endswith("/workspaces/w1/provisionIdentity")
+
+
+def _connection(path):
+    return {"id": "c1", "displayName": "lake", "connectionDetails": {"path": path}}
+
+
+def test_connection_is_created_with_the_workspace_identity():
+    client, session = _client([FakeResponse(200, {"value": []}), FakeResponse(201, {"id": "c9"})])
+    assert client.upsert_cloud_connection("lake", "AzureDataLakeStorage", {"server": "s"}) == "c9"
+    body = session.calls[1][2]["json"]
+    assert body["credentialDetails"]["credentials"] == {"credentialType": "WorkspaceIdentity"}
+    assert body["connectionDetails"]["parameters"] == [
+        {"dataType": "Text", "name": "server", "value": "s"}
+    ]
+
+
+def test_existing_connection_to_the_same_target_is_reused():
+    client, session = _client([FakeResponse(200, {"value": [_connection("https://a/landing")]})])
+    assert client.upsert_cloud_connection("lake", "T", {"server": "https://a"}) == "c1"
+    assert len(session.calls) == 1
+
+
+def test_existing_connection_to_another_target_is_refused():
+    client, _ = _client([FakeResponse(200, {"value": [_connection("https://b/landing")]})])
+    with pytest.raises(FabricError, match="points at"):
+        client.upsert_cloud_connection("lake", "T", {"server": "https://a"})

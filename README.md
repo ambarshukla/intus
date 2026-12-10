@@ -51,7 +51,10 @@ in for the key constraints Fabric Warehouse does not enforce. At full scale the 
 66 seeded defects with no false positives, and its seven reporting views equal the
 Postgres ones row for row. Deployed and run over the Fabric REST, OneLake and SQL
 endpoints; notebooks, lakehouse and the build pipeline (`pl_intus_build`: bronze → silver →
-warehouse) in the folder layout Fabric's Git integration uses.
+warehouse) in the folder layout Fabric's Git integration uses. Around it, `infra/azure/`
+(Bicep) declares an Azure Data Lake Storage Gen2 account the extract lands in, read by the
+lakehouse through a OneLake shortcut as the workspace's own identity, and a Log Analytics
+workspace for the storage logs: Entra ID sign-in throughout, no keys or passwords.
 
 The original phases are complete. `docs/BUILD_LOG.md` has the running narrative,
 `docs/DECISIONS.md` the design decisions with alternatives considered, and
@@ -198,8 +201,9 @@ capacity must be running):
 ```bash
 make fabric-login     # one-time browser sign-in with your own account
 make fabric-setup     # create the workspace on the capacity, if missing
-make fabric-deploy    # create/update the lakehouse and notebooks from fabric/workspace/
-make fabric-upload    # verify data/raw-full against its manifest, upload to OneLake
+make fabric-azure     # deploy infra/azure/main.bicep and the Fabric connection to it
+make fabric-deploy    # create/update the items in fabric/workspace/, incl. the shortcut
+make fabric-upload    # verify data/raw-full against its manifest, upload to ADLS
 make fabric-build     # run the bronze then silver notebooks
 make fabric-wh-deploy # tables, procedures and views into warehouse wh_intus
 make fabric-wh-build  # build the star schema (one transaction)

@@ -6,11 +6,12 @@ proves who they are in a browser, and every call made afterwards runs with
 exactly that user's permissions, nothing broader.
 
 The client id is the well-known public id of the Azure CLI. It is
-pre-authorised for the Fabric, Storage and SQL resources in every tenant,
-which is why `az account get-access-token --resource ...` works for all three;
-reusing it avoids registering an application for a single-user tool.
+pre-authorised for the Fabric, Storage, SQL and Azure Resource Manager (ARM)
+resources in every tenant, which is why `az account get-access-token
+--resource ...` works for all of them; reusing it avoids registering an
+application for a single-user tool.
 A refresh token from that sign-in is valid for any of those resources, so a
-single device-code login covers all three scopes below.
+single sign-in covers every scope below.
 
 The token cache is encrypted at rest with the operating system's user-scoped
 store (DPAPI on Windows) via msal-extensions, and lives outside the repository.
@@ -33,6 +34,7 @@ AUTHORITY = "https://login.microsoftonline.com/organizations"
 FABRIC_SCOPE = "https://api.fabric.microsoft.com/.default"
 STORAGE_SCOPE = "https://storage.azure.com/.default"
 SQL_SCOPE = "https://database.windows.net/.default"
+ARM_SCOPE = "https://management.azure.com/.default"
 
 
 class NotSignedInError(RuntimeError):

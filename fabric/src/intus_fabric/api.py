@@ -141,6 +141,85 @@ class FabricClient:
         assert created is not None
         return created["id"]
 
+    def ensure_workspace_identity(self, workspace_id: str) -> dict[str, str]:
+        """The workspace's identity (`applicationId`, `servicePrincipalId`), provisioning it once.
+
+        A workspace identity is an Entra service principal that Fabric manages
+        for one workspace: Azure grants it roles like any principal, and Fabric
+        connections can authenticate as it, so no secret or personal account is
+        stored in a connection.
+        """
+        identity = self.get(f"/workspaces/{workspace_id}").get("workspaceIdentity")
+        if identity:
+            return identity
+        self._post_lro(f"/workspaces/{workspace_id}/provisionIdentity")
+        identity = self.get(f"/workspaces/{workspace_id}").get("workspaceIdentity")
+        if not identity:
+            raise FabricError("workspace identity was provisioned but is not reported")
+        return identity
+
+    def connections(self) -> list[dict[str, Any]]:
+        return self._paged("/connections")
+
+    def upsert_cloud_connection(
+        self,
+        display_name: str,
+        connection_type: str,
+        parameters: dict[str, str],
+        encryption: str = "NotEncrypted",
+    ) -> str:
+        """A shareable cloud connection authenticating as the workspace identity.
+
+        Connections belong to the tenant, not a workspace, and are found by
+        display name. An existing one is left as it is when its target matches,
+        and refused otherwise: repointing a shared connection silently would
+        move every item that uses it.
+        """
+        for connection in self.connections():
+            if connection["displayName"] != display_name:
+                continue
+            path = connection["connectionDetails"].get("path", "")
+            if not all(value.lower() in path.lower() for value in parameters.values()):
+                raise FabricError(f"connection {display_name!r} exists but points at {path!r}")
+            return connection["id"]
+        body = {
+            "connectivityType": "ShareableCloud",
+            "displayName": display_name,
+            "connectionDetails": {
+                "type": connection_type,
+                "creationMethod": connection_type,
+                "parameters": [
+                    {"dataType": "Text", "name": name, "value": value}
+                    for name, value in parameters.items()
+                ],
+            },
+            "privacyLevel": "Organizational",
+            "credentialDetails": {
+                "singleSignOnType": "None",
+                "connectionEncryption": encryption,
+                "skipTestConnection": False,
+                "credentials": {"credentialType": "WorkspaceIdentity"},
+            },
+        }
+        return self._request("POST", "/connections", json=body).json()["id"]
+
+    def connection_id(self, display_name: str) -> str | None:
+        for connection in self.connections():
+            if connection["displayName"] == display_name:
+                return connection["id"]
+        return None
+
+    def upsert_shortcut(
+        self, workspace_id: str, item_id: str, shortcut: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Create a OneLake shortcut, replacing one with the same path and name."""
+        return self._request(
+            "POST",
+            f"/workspaces/{workspace_id}/items/{item_id}/shortcuts"
+            "?shortcutConflictPolicy=CreateOrOverwrite",
+            json=shortcut,
+        ).json()
+
     def items(self, workspace_id: str) -> list[Item]:
         return [
             Item(v["id"], v["displayName"], v["type"])

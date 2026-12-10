@@ -303,3 +303,26 @@ Terms used in this project, expanded on first use in the docs and kept here.
   duration and error; listed through the `queryactivityruns` API.
 - **`sempy` (semantic link)** — the Python library preinstalled in Fabric notebooks; its
   `FabricRestClient` calls the Fabric REST API as the user running the notebook.
+- **ADLS Gen2 (Azure Data Lake Storage Gen2)** — an Azure storage account with the
+  hierarchical namespace switched on: real folders and the `dfs` endpoint, the protocol
+  OneLake also speaks. Here the `landing` container holds the raw extract.
+- **OneLake shortcut** — a folder or table in a Fabric item that points at data stored
+  elsewhere (another item, ADLS Gen2, S3, ...). Reads go to the target; nothing is copied.
+  `lh_intus` has one at `Files/landing/raw`.
+- **Workspace identity** — an Entra service principal that Fabric creates and manages for
+  one workspace. Azure grants it roles like any principal; a Fabric connection can
+  authenticate as it, so no secret or personal sign-in is stored in the connection.
+- **Connection (Fabric)** — a tenant-level object holding a data source's address and how
+  to authenticate to it; shortcuts, pipelines and mirroring refer to it by id.
+- **ARM (Azure Resource Manager)** — the API every Azure resource is created through;
+  templates (JSON) describe resources declaratively and ARM makes the subscription match.
+- **Bicep** — Azure's own infrastructure-as-code language, compiled to an ARM template. No
+  state file: ARM itself is the record of what exists.
+- **What-if** — ARM's preview of a deployment: which resources it would create, modify or
+  leave alone, without changing anything.
+- **Incremental deployment mode** — ARM's default: resources in the template are created
+  or updated to match; resources in the group that the template does not mention are left.
+- **Resource provider** — the Azure service behind a resource type (`Microsoft.Storage`,
+  ...); a subscription must register a provider before creating its resources.
+- **Log Analytics workspace** — Azure Monitor's log store, queried in KQL (Kusto Query
+  Language). A **diagnostic setting** on a resource sends its logs there.

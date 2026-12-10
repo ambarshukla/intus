@@ -2,6 +2,34 @@
 
 Newest first. One entry per merged change; what was built and what was learned.
 
+## 2026-12-10 — Fabric port, part 4: the Azure ring (ADLS Gen2, shortcut, logs)
+
+`infra/azure/main.bicep` declares resource group `rg-intus`: an ADLS Gen2 account with
+account keys and SAS disabled, container `landing`, a Log Analytics workspace capped at
+0.1 GB a day, a diagnostic setting sending blob read/write/delete logs there, and two
+role assignments (the loading user writes the lake, the Fabric workspace identity reads
+it). `intus-fabric azure-deploy` provisions the workspace identity, registers the resource
+providers, compiles the Bicep with `az bicep build`, prints ARM's what-if, deploys over the
+ARM REST API with the tool's existing sign-in, and creates the Fabric connection
+`intus-adls-landing` (workspace identity, no stored credential). `upload` now writes the
+extract to ADLS; `lh_intus` reads it through a OneLake shortcut at `Files/landing/raw`,
+declared in `shortcuts.metadata.json` with `{{Connection:...}}` references (D-041, D-042).
+Bronze did not change.
+
+**Predictions, then checked:**
+
+| Prediction | Result |
+|---|---|
+| The Owner role's condition does not block the two data-role assignments | ✅ deployed in 33 s, first try |
+| Both connection types (ADLS, SQL) accept the workspace identity | ✅ listed by `supportedConnectionTypes`; the ADLS connection passed Fabric's test on creation |
+| A shortcut cannot replace the real `Files/landing/raw` folder | ✅ 409 `NameConflictError` even with `CreateOrOverwrite`; the folder was deleted once, then the shortcut created |
+| Bronze through the shortcut takes about as long as from OneLake | ✅ 88 s (82 s before); the pipeline ran in 335 s |
+| Same results | ✅ 66/66 defects, 0 false positives; 7/7 views equal Postgres |
+| A rerun of the unchanged template changes nothing | ✅ but what-if lists three `Modify`: server-side defaults the template does not state (blob delete-retention, the container's encryption scope, diagnostic retention 0). Incremental mode does not remove them; it is what-if noise |
+
+The storage logs reached Log Analytics within minutes: every request `OAuth`, none by
+key, which is what `allowSharedKeyAccess: false` promises.
+
 ## 2026-12-10 — Fabric port, part 3: one pipeline, bronze to warehouse
 
 `pl_intus_build`, a Fabric Data pipeline: `nb_bronze` → `nb_silver` → stored procedure

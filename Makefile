@@ -21,7 +21,7 @@ PGDB   ?= intus
 .PHONY: help sync fmt lint test check generate catalog clean \
         up down psql db-status db-clean migrate load build dq-score warehouse \
         land deploy-job run-job parity \
-        fabric-login fabric-status fabric-setup fabric-deploy fabric-upload fabric-build \
+        fabric-login fabric-status fabric-setup fabric-azure fabric-deploy fabric-upload fabric-build \
         fabric-wh-deploy fabric-wh-build fabric-dq-score fabric-parity fabric-pipeline
 
 # Two traps here, both of which have bitten on the sibling project:
@@ -136,10 +136,13 @@ fabric-status: ## signed-in user, capacity state, workspace items
 fabric-setup: ## create the Fabric workspace on the capacity, if missing
 	$(FABRIC) setup
 
-fabric-deploy: ## create/update the lakehouse and notebooks from fabric/workspace/
+fabric-azure: ## deploy infra/azure/main.bicep (storage, logs) and the Fabric connection to it
+	$(FABRIC) azure-deploy
+
+fabric-deploy: ## create/update the items in fabric/workspace/ (incl. the lakehouse's shortcuts)
 	$(FABRIC) deploy
 
-fabric-upload: ## verify FABRIC_DATA against its manifest and upload it to OneLake
+fabric-upload: ## verify FABRIC_DATA against its manifest and upload it to the ADLS landing container
 	$(FABRIC) upload --data ../$(FABRIC_DATA)
 
 fabric-build: ## run the bronze then silver notebooks
