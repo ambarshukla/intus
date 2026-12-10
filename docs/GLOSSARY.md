@@ -276,7 +276,17 @@ Terms used in this project, expanded on first use in the docs and kept here.
 - **Stored procedure** — named T-SQL code stored in the database and run with `EXEC`;
   here, one per transform and `usp_build` running them all in one transaction.
 - **`NOT ENFORCED` constraint** — a primary, unique or foreign key that is declared for
-  the optimiser and tools but never checked. Fabric Warehouse allows no other kind.
+  the optimiser and tools but never checked. Fabric Warehouse allows no other kind of key;
+  it does enforce NOT NULL, types and lengths. Which part of Fabric enforces what (first
+  row probed live, the others as documented):
+
+  | Fabric item | PK / UNIQUE / FK | CHECK, DEFAULT | NOT NULL |
+  |---|---|---|---|
+  | Warehouse, SQL analytics endpoint | declared only | not supported | enforced |
+  | Lakehouse Delta tables (Spark writes) | none | Delta `CHECK` enforced | enforced |
+  | SQL database in Fabric (Azure SQL engine) | enforced | supported | enforced |
+- **SQL database in Fabric** — a Fabric item running the Azure SQL Database engine, for
+  transactional (OLTP) workloads; it mirrors its data into OneLake for analytics.
 - **`IDENTITY` / `IDENTITY_INSERT`** — T-SQL's generated-key column, and the session
   setting that allows inserting explicit values into it (used here for the `-1`
   unknown members).
@@ -286,3 +296,10 @@ Terms used in this project, expanded on first use in the docs and kept here.
 - **Item definition (Fabric)** — an item's content as a set of files (for a notebook,
   `notebook-content.py` plus `.platform`), the same files Git integration commits and
   the REST API accepts as base64 parts.
+- **Data pipeline (Fabric)** — Fabric's Data Factory orchestration item: a graph of
+  activities (notebook, stored procedure, copy, ...) joined by success/failure
+  dependencies, run on demand or on a schedule. Its definition is `pipeline-content.json`.
+- **Activity run** — one activity's execution inside a pipeline run, with its own status,
+  duration and error; listed through the `queryactivityruns` API.
+- **`sempy` (semantic link)** — the Python library preinstalled in Fabric notebooks; its
+  `FabricRestClient` calls the Fabric REST API as the user running the notebook.

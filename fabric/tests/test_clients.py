@@ -99,6 +99,48 @@ def test_notebook_failure_surfaces_its_reason():
         client.run_notebook("w1", "n1", poll_seconds=0)
 
 
+def test_pipeline_run_can_return_a_failed_job_for_reporting():
+    client, session = _client(
+        [
+            FakeResponse(202, headers={"Location": "https://api.fabric.microsoft.com/v1/job/2"}),
+            FakeResponse(200, {"id": "j2", "status": "Failed", "failureReason": None}),
+        ]
+    )
+    job = client.run_job("w1", "p1", "Pipeline", poll_seconds=0, raise_on_failure=False)
+    assert job["id"] == "j2"
+    assert session.calls[0][1].endswith("/items/p1/jobs/instances?jobType=Pipeline")
+
+
+def test_activity_runs_are_queried_by_run_id():
+    client, session = _client([FakeResponse(200, {"value": [{"activityName": "nb_bronze"}]})])
+    runs = client.pipeline_activity_runs("w1", "j2")
+    assert runs == [{"activityName": "nb_bronze"}]
+    method, url, kwargs = session.calls[0]
+    assert method == "POST"
+    assert url.endswith("/workspaces/w1/datapipelines/pipelineruns/j2/queryactivityruns")
+    assert kwargs["json"]["orderBy"] == [{"orderBy": "ActivityRunStart", "order": "ASC"}]
+
+
+def test_schedule_is_created_when_absent_and_updated_when_present():
+    body = {"enabled": False, "id": "s1"}
+    client, session = _client([FakeResponse(200, {"value": []}), FakeResponse(201, body)])
+    client.upsert_daily_schedule("w1", "p1", "Pipeline", ["02:00"], enabled=False)
+    method, url, kwargs = session.calls[1]
+    assert (method, url.rsplit("/v1", 1)[1]) == (
+        "POST",
+        "/workspaces/w1/items/p1/jobs/Pipeline/schedules",
+    )
+    assert kwargs["json"]["enabled"] is False
+    assert kwargs["json"]["configuration"]["times"] == ["02:00"]
+
+    client, session = _client(
+        [FakeResponse(200, {"value": [{"id": "s1"}]}), FakeResponse(200, body)]
+    )
+    client.upsert_daily_schedule("w1", "p1", "Pipeline", ["02:00"], enabled=True)
+    assert session.calls[1][0] == "PATCH"
+    assert session.calls[1][1].endswith("/schedules/s1")
+
+
 def test_http_error_raises_with_status():
     client, _ = _client([FakeResponse(403, {"message": "forbidden"})])
     with pytest.raises(FabricError, match="403"):

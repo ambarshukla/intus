@@ -2,6 +2,34 @@
 
 Newest first. One entry per merged change; what was built and what was learned.
 
+## 2026-12-10 — Fabric port, part 3: one pipeline, bronze to warehouse
+
+`pl_intus_build`, a Fabric Data pipeline: `nb_bronze` → `nb_silver` → stored procedure
+`warehouse.usp_build`, each on the previous step's success, no retries. Stored in
+`fabric/workspace/` with `{{...}}` references where Fabric needs item ids, resolved by
+`deploy` for the target workspace (D-041). `nb_silver` now ends by syncing the lakehouse
+SQL endpoint, since the build reads silver through it. `intus-fabric run` takes pipelines
+and prints each activity's status and time; `intus-fabric schedule` creates or updates a
+daily schedule, disabled by default.
+
+The activity JSON came from the Azure Data Factory schema: the Fabric page documenting
+pipeline definitions returned 404, and no Microsoft page showed the notebook or
+stored-procedure activity shape. So the shape was tested against Fabric itself.
+
+**Predictions, then checked:**
+
+| Prediction | Result |
+|---|---|
+| Fabric accepts the hand-written `TridentNotebook` / `SqlServerStoredProcedure` JSON | ✅ |
+| `getDefinition` returns it with only defaults added | ✅ stored exactly as sent, nothing added |
+| A run takes 4–5 minutes | ❌ 351 s: bronze 82 s, silver 173 s (77 s standalone yesterday; the sync cell is new), build 74 s |
+| The pipeline's build still finds 66/66 defects | ✅ run 3, 66/66, 0 false positives |
+
+**Also probed** (from a question about which parts of Fabric enforce constraints): the
+warehouse refuses NULL in a NOT NULL column, a string that is not a date, and a value
+longer than its `varchar`. Only key constraints are declarative; D-039 and the glossary
+now say exactly that. A disabled daily schedule was created, then updated in place.
+
 ## 2026-12-10 — Fabric port, part 2: the warehouse `wh_intus`, at parity with Postgres
 
 The star schema, its 19 data-quality rules and the seven reporting views, ported to a

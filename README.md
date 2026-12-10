@@ -47,10 +47,11 @@ mirroring the Unity Catalog personas, so the same access rules hold at the last 
 a lakehouse (bronze as delivered, silver typed, with no silent cast loss), and a T-SQL
 warehouse builds the star schema from silver: stored procedures with `MERGE`-based SCD2,
 the 19 data-quality rules, and invariant checks inside the build's transaction standing
-in for the constraints Fabric does not enforce. At full scale the warehouse catches all
+in for the key constraints Fabric Warehouse does not enforce. At full scale the warehouse catches all
 66 seeded defects with no false positives, and its seven reporting views equal the
 Postgres ones row for row. Deployed and run over the Fabric REST, OneLake and SQL
-endpoints; notebooks and lakehouse in the folder layout Fabric's Git integration uses.
+endpoints; notebooks, lakehouse and the build pipeline (`pl_intus_build`: bronze → silver →
+warehouse) in the folder layout Fabric's Git integration uses.
 
 The original phases are complete. `docs/BUILD_LOG.md` has the running narrative,
 `docs/DECISIONS.md` the design decisions with alternatives considered, and
@@ -204,6 +205,7 @@ make fabric-wh-deploy # tables, procedures and views into warehouse wh_intus
 make fabric-wh-build  # build the star schema (one transaction)
 make fabric-dq-score  # score the build against the defect manifest
 make fabric-parity    # compare the reporting views with Postgres (same extract in both)
+make fabric-pipeline  # the same end to end as one Fabric pipeline run: bronze, silver, warehouse
 ```
 
 Create the warehouse `wh_intus` once in the Fabric portal first: Fabric refuses to

@@ -21,6 +21,7 @@ def test_expected_items_are_present():
         ("lh_intus", "Lakehouse"),
         ("nb_bronze", "Notebook"),
         ("nb_silver", "Notebook"),
+        ("pl_intus_build", "DataPipeline"),
     }
 
 

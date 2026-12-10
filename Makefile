@@ -22,7 +22,7 @@ PGDB   ?= intus
         up down psql db-status db-clean migrate load build dq-score warehouse \
         land deploy-job run-job parity \
         fabric-login fabric-status fabric-setup fabric-deploy fabric-upload fabric-build \
-        fabric-wh-deploy fabric-wh-build fabric-dq-score fabric-parity
+        fabric-wh-deploy fabric-wh-build fabric-dq-score fabric-parity fabric-pipeline
 
 # Two traps here, both of which have bitten on the sibling project:
 #  -h        MAKEFILE_LIST is "Makefile .env" (from -include above), and grep
@@ -158,3 +158,6 @@ fabric-dq-score: ## score the latest warehouse build against FABRIC_DATA's defec
 
 fabric-parity: ## compare the warehouse's reporting views with Postgres (same extract loaded in both)
 	$(FABRIC) parity
+
+fabric-pipeline: ## run pl_intus_build in Fabric: bronze, silver, then the warehouse build
+	$(FABRIC) run pl_intus_build

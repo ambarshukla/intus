@@ -5,7 +5,9 @@
     intus-fabric setup                 create the workspace on the capacity, if missing
     intus-fabric upload --data DIR     verify DIR against its manifest, upload to OneLake
     intus-fabric deploy                create/update the items in fabric/workspace/
-    intus-fabric run NOTEBOOK...       run notebooks in order, stop at the first failure
+    intus-fabric run ITEM...           run notebooks/pipelines in order, stop at the first failure
+    intus-fabric schedule ITEM --daily HH:MM [--enable]
+                                       create or update its daily schedule (off by default)
     intus-fabric wh-deploy             apply warehouse migrations, procedures and views
     intus-fabric wh-build [--data DIR] refresh the lakehouse SQL endpoint, run usp_build
     intus-fabric wh-dq-score --data DIR  score the latest build against DIR's defect manifest
@@ -49,6 +51,34 @@ def _require_active(client: FabricClient, capacity: str) -> None:
     state = client.capacity_state(capacity)
     if state != "Active":
         raise FabricError(f"capacity {capacity!r} is {state}: resume it in the Azure portal first")
+
+
+#: The on-demand job type for each runnable item type.
+JOB_TYPES = {"Notebook": "RunNotebook", "DataPipeline": "Pipeline"}
+
+
+def _runnable(client: FabricClient, workspace_id: str, name: str):
+    for item_type, job_type in JOB_TYPES.items():
+        item = client.find_item(workspace_id, name, item_type)
+        if item:
+            return item, job_type
+    raise FabricError(f"no notebook or pipeline named {name!r} is deployed")
+
+
+def _run_item(client: FabricClient, workspace_id: str, name: str) -> None:
+    item, job_type = _runnable(client, workspace_id, name)
+    started = time.monotonic()
+    print(f"running {name} ...", flush=True)
+    job = client.run_job(workspace_id, item.id, job_type, raise_on_failure=False)
+    if item.type == "DataPipeline":
+        for activity in client.pipeline_activity_runs(workspace_id, job["id"]):
+            seconds = (activity.get("durationInMs") or 0) / 1000
+            print(f"  {activity['activityName']:<12} {activity['status']:<10} {seconds:>6.0f}s")
+            if activity.get("error", {}).get("message"):
+                print(f"    {activity['error']['message'][:500]}")
+    if job["status"] != "Completed":
+        raise FabricError(f"{name} {job['status']}: {job.get('failureReason')}")
+    print(f"  {name} completed in {time.monotonic() - started:.0f}s")
 
 
 def _warehouse_connection(client: FabricClient, workspace_id: str):
@@ -158,7 +188,11 @@ def main(argv: list[str] | None = None) -> int:
     upload.add_argument("--data", type=Path, required=True)
     commands.add_parser("deploy")
     run = commands.add_parser("run")
-    run.add_argument("notebooks", nargs="+")
+    run.add_argument("items", nargs="+", help="notebook or pipeline names")
+    schedule = commands.add_parser("schedule")
+    schedule.add_argument("item", help="notebook or pipeline name")
+    schedule.add_argument("--daily", required=True, nargs="+", metavar="HH:MM")
+    schedule.add_argument("--enable", action="store_true", help="default: created disabled")
     commands.add_parser("wh-deploy")
     wh_build = commands.add_parser("wh-build")
     wh_build.add_argument("--data", type=Path, help="extract whose manifest the run records")
@@ -204,14 +238,16 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "run":
             _require_active(client, args.capacity)
             workspace_id = _workspace_id(client, args.workspace)
-            for name in args.notebooks:
-                notebook = client.find_item(workspace_id, name, "Notebook")
-                if not notebook:
-                    raise FabricError(f"notebook {name!r} not deployed")
-                started = time.monotonic()
-                print(f"running {name} ...", flush=True)
-                client.run_notebook(workspace_id, notebook.id)
-                print(f"  {name} completed in {time.monotonic() - started:.0f}s")
+            for name in args.items:
+                _run_item(client, workspace_id, name)
+        elif args.command == "schedule":
+            workspace_id = _workspace_id(client, args.workspace)
+            item, job_type = _runnable(client, workspace_id, args.item)
+            result = client.upsert_daily_schedule(
+                workspace_id, item.id, job_type, args.daily, enabled=args.enable
+            )
+            state = "enabled" if result.get("enabled") else "disabled"
+            print(f"{args.item}: daily at {', '.join(args.daily)} (UK time), {state}")
         elif args.command in WAREHOUSE_COMMANDS:
             _require_active(client, args.capacity)
             workspace_id = _workspace_id(client, args.workspace)
