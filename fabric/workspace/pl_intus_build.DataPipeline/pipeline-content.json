@@ -1,0 +1,76 @@
+{
+  "properties": {
+    "description": "Bronze, silver, then the warehouse star schema: nb_bronze -> nb_silver -> warehouse.usp_build. Each step runs only if the one before succeeded. Item references in double braces are replaced with this workspace's ids at deploy time (docs/DECISIONS.md D-041).",
+    "activities": [
+      {
+        "name": "nb_bronze",
+        "type": "TridentNotebook",
+        "dependsOn": [],
+        "policy": {
+          "timeout": "0.01:00:00",
+          "retry": 0,
+          "retryIntervalInSeconds": 30,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "typeProperties": {
+          "notebookId": "{{Notebook:nb_bronze}}",
+          "workspaceId": "{{workspace.id}}"
+        }
+      },
+      {
+        "name": "nb_silver",
+        "type": "TridentNotebook",
+        "dependsOn": [
+          {
+            "activity": "nb_bronze",
+            "dependencyConditions": ["Succeeded"]
+          }
+        ],
+        "policy": {
+          "timeout": "0.01:00:00",
+          "retry": 0,
+          "retryIntervalInSeconds": 30,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "typeProperties": {
+          "notebookId": "{{Notebook:nb_silver}}",
+          "workspaceId": "{{workspace.id}}"
+        }
+      },
+      {
+        "name": "usp_build",
+        "type": "SqlServerStoredProcedure",
+        "dependsOn": [
+          {
+            "activity": "nb_silver",
+            "dependencyConditions": ["Succeeded"]
+          }
+        ],
+        "policy": {
+          "timeout": "0.01:00:00",
+          "retry": 0,
+          "retryIntervalInSeconds": 30,
+          "secureOutput": false,
+          "secureInput": false
+        },
+        "linkedService": {
+          "name": "wh_intus",
+          "properties": {
+            "annotations": [],
+            "type": "DataWarehouse",
+            "typeProperties": {
+              "endpoint": "{{Warehouse:wh_intus.endpoint}}",
+              "artifactId": "{{Warehouse:wh_intus}}",
+              "workspaceId": "{{workspace.id}}"
+            }
+          }
+        },
+        "typeProperties": {
+          "storedProcedureName": "[warehouse].[usp_build]"
+        }
+      }
+    ]
+  }
+}

@@ -972,13 +972,22 @@ not needed to build the warehouse.
 **Consequences.** One manual step per environment, documented in the CLI and README.
 Revisit with the service-principal deployment D-035 already anticipates.
 
-## D-039 — Fabric's unenforced constraints are replaced by assertions inside the build transaction (2026-12-10)
+## D-039 — Fabric Warehouse's unenforced key constraints are replaced by assertions inside the build transaction (2026-12-10)
 
 **Decision.** `warehouse.usp_assert_invariants` runs as the last step of `usp_build`,
 inside its transaction, and raises an error listing every violated invariant: unique
 surrogate and natural keys in every dimension, no overlapping SCD2 span, at most one
 current version per employee, unique fact keys, and every one of the 33 fact foreign
 keys resolving. Any violation rolls the whole build back.
+
+**Scope (clarified 2026-12-10).** This is about the Fabric Warehouse engine (the
+warehouse and every lakehouse SQL analytics endpoint), and only its key constraints.
+It does enforce NOT NULL, data types and `varchar` lengths (probed: each insert was
+refused). Not probed here, documented behaviour: a lakehouse's Delta tables enforce NOT
+NULL and Delta `CHECK` constraints on Spark writes, and "SQL database in Fabric", a
+separate item on the Azure SQL engine, enforces everything SQL Server does. Declarative-only keys are the norm for distributed analytic
+warehouses (Synapse, Snowflake, Redshift, BigQuery, Databricks, D-024): checking
+uniqueness on every insert would mean a lookup across all compute nodes.
 
 **Alternatives considered.** (a) Rely on the declared constraints: Fabric accepts
 PRIMARY KEY, UNIQUE and FOREIGN KEY only as `NOT ENFORCED`, and a duplicate primary key
@@ -1016,3 +1025,27 @@ surviving versions is the row `is_current` marks), so the stored keys are the sa
 which parity confirmed. The join conditions are repeated in seven procedures; if
 overlapping spans ever reached `dim_employee`, the in-force join would duplicate fact
 rows, and the fact-key uniqueness check (D-039) would fail the build.
+
+## D-041 — Pipeline definitions name other items by reference, resolved at deploy time (2026-12-10)
+
+**Decision.** `pl_intus_build` (nb_bronze → nb_silver → `warehouse.usp_build`, each on the
+previous one's success, no retries) is stored with `{{Notebook:nb_bronze}}`,
+`{{Warehouse:wh_intus}}`, `{{Warehouse:wh_intus.endpoint}}` and `{{workspace.id}}` where
+Fabric needs ids. `intus-fabric deploy` replaces them with the target workspace's values,
+deploys lakehouses, then notebooks, then pipelines, and stops on any reference it cannot
+resolve. `nb_silver` ends by syncing the lakehouse SQL endpoint, because the next step
+reads silver through it.
+
+**Alternatives considered.** (a) Commit the ids Fabric writes: the file would then work
+in one workspace only, against D-036. (b) `fabric-cicd` and its parameter file, which does
+the same find-and-replace: the right tool once deployment moves to CI; adopting it now
+adds a dependency for three items. The placeholder names map one-to-one onto its
+replacements. (c) A pipeline Web activity to sync the SQL endpoint: needs a connection
+with its own credentials, where the notebook already runs as the pipeline's owner.
+
+**Consequences.** Verified live: Fabric stored the resolved definition exactly as sent,
+and one run built the warehouse end to end in 351 s (bronze 82 s, silver 173 s including
+the sync, build 74 s), 66/66 defects detected. Schedules are not part of an item
+definition; `intus-fabric schedule` creates or updates one daily schedule, disabled
+unless `--enable` is given (the capacity is paused most of the time, and a scheduled run
+on a paused capacity would fail).

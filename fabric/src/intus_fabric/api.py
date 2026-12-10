@@ -207,11 +207,23 @@ class FabricClient:
             return found.id
         return created["id"]
 
-    def run_notebook(self, workspace_id: str, notebook_id: str, poll_seconds: float = 15) -> dict:
-        """Run a notebook on demand and block until it reaches a terminal state."""
+    def run_job(
+        self,
+        workspace_id: str,
+        item_id: str,
+        job_type: str,
+        poll_seconds: float = 15,
+        raise_on_failure: bool = True,
+    ) -> dict:
+        """Run an item's job on demand and block until it reaches a terminal state.
+
+        `job_type` is `RunNotebook` for a notebook, `Pipeline` for a pipeline.
+        With `raise_on_failure=False` a failed job is returned rather than
+        raised, so the caller can still report what ran (a pipeline's
+        activities) before failing.
+        """
         response = self._request(
-            "POST",
-            f"/workspaces/{workspace_id}/items/{notebook_id}/jobs/instances?jobType=RunNotebook",
+            "POST", f"/workspaces/{workspace_id}/items/{item_id}/jobs/instances?jobType={job_type}"
         )
         location = response.headers["Location"]
         while True:
@@ -219,6 +231,57 @@ class FabricClient:
             job = self._request("GET", location).json()
             if job.get("status") in TERMINAL_JOB_STATES:
                 break
-        if job["status"] != "Completed":
-            raise FabricError(f"notebook run {job['status']}: {job.get('failureReason')}")
+        if raise_on_failure and job["status"] != "Completed":
+            raise FabricError(f"{job_type} run {job['status']}: {job.get('failureReason')}")
         return job
+
+    def run_notebook(self, workspace_id: str, notebook_id: str, poll_seconds: float = 15) -> dict:
+        return self.run_job(workspace_id, notebook_id, "RunNotebook", poll_seconds)
+
+    def pipeline_activity_runs(self, workspace_id: str, job_id: str) -> list[dict[str, Any]]:
+        """Each activity of one pipeline run: name, type, status, duration, error.
+
+        The job instance id doubles as the pipeline run id here. The window
+        is wide on purpose; the run id is the real filter.
+        """
+        body = {
+            "filters": [],
+            "orderBy": [{"orderBy": "ActivityRunStart", "order": "ASC"}],
+            "lastUpdatedAfter": "2000-01-01T00:00:00Z",
+            "lastUpdatedBefore": "2100-01-01T00:00:00Z",
+        }
+        response = self._request(
+            "POST",
+            f"/workspaces/{workspace_id}/datapipelines/pipelineruns/{job_id}/queryactivityruns",
+            json=body,
+        )
+        payload = response.json()
+        return payload.get("value", payload) if isinstance(payload, dict) else payload
+
+    def upsert_daily_schedule(
+        self,
+        workspace_id: str,
+        item_id: str,
+        job_type: str,
+        times: list[str],
+        enabled: bool,
+        time_zone: str = "GMT Standard Time",
+        start: str = "2026-01-01T00:00:00",
+        end: str = "2099-12-31T23:59:00",
+    ) -> dict[str, Any]:
+        """Create the item's one daily schedule, or update it if it exists."""
+        body = {
+            "enabled": enabled,
+            "configuration": {
+                "type": "Daily",
+                "startDateTime": start,
+                "endDateTime": end,
+                "localTimeZoneId": time_zone,
+                "times": times,
+            },
+        }
+        path = f"/workspaces/{workspace_id}/items/{item_id}/jobs/{job_type}/schedules"
+        existing = self.get(path).get("value", [])
+        if existing:
+            return self._request("PATCH", f"{path}/{existing[0]['id']}", json=body).json()
+        return self._request("POST", path, json=body).json()

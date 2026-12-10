@@ -37,8 +37,10 @@
 
 # CELL ********************
 
+import time
 from functools import reduce
 
+import sempy.fabric as fabric
 from pyspark.sql import functions as F
 
 LAKEHOUSE = "lh_intus"
@@ -247,6 +249,64 @@ if failures:
     raise ValueError(f"casts lost information: {failures}")
 total = reduce(lambda a, b: a + b, (len(c) for c in SILVER_SCHEMA.values()))
 print(f"silver: {len(SILVER_SCHEMA)} tables, {total} columns, no cast loss")
+
+# METADATA ********************
+
+# META {
+# META   "language": "python",
+# META   "language_group": "synapse_pyspark"
+# META }
+
+# MARKDOWN ********************
+
+# ## Visible to SQL, not just written
+#
+# The warehouse build reads these tables through the lakehouse's SQL analytics
+# endpoint, which discovers Spark's writes lazily (it once listed 1 of 12
+# fresh silver tables). In the pipeline, `warehouse.usp_build` runs straight
+# after this notebook, so silver forces the sync itself before it finishes:
+# its contract is "typed, written, and visible to SQL". Called through
+# `sempy`'s REST client, which signs in as whoever runs the notebook.
+
+# CELL ********************
+
+rest = fabric.FabricRestClient()
+workspace_id = notebookutils.runtime.context["currentWorkspaceId"]  # noqa: F821 - Fabric built-in
+
+
+def fabric_call(method: str, path: str, **kwargs):
+    response = getattr(rest, method)(path, **kwargs)
+    if response.status_code >= 400:
+        status = response.status_code
+        raise RuntimeError(f"{method.upper()} {path} -> {status}: {response.text[:300]}")
+    return response
+
+
+lakehouses = fabric_call("get", f"v1/workspaces/{workspace_id}/lakehouses").json()["value"]
+lakehouse_id = next(item["id"] for item in lakehouses if item["displayName"] == LAKEHOUSE)
+properties = fabric_call("get", f"v1/workspaces/{workspace_id}/lakehouses/{lakehouse_id}").json()
+endpoint_id = properties["properties"]["sqlEndpointProperties"]["id"]
+
+response = fabric_call(
+    "post", f"v1/workspaces/{workspace_id}/sqlEndpoints/{endpoint_id}/refreshMetadata", json={}
+)
+if response.status_code == 202:  # long-running: wait for the operation, then read its result
+    operation_id = response.headers["x-ms-operation-id"]
+    while True:
+        time.sleep(int(response.headers.get("Retry-After", "5")))
+        state = fabric_call("get", f"v1/operations/{operation_id}").json()
+        if state["status"] == "Succeeded":
+            break
+        if state["status"] in {"Failed", "Undefined"}:
+            raise RuntimeError(f"refreshMetadata {state['status']}: {state.get('error')}")
+    tables = fabric_call("get", f"v1/operations/{operation_id}/result").json()["value"]
+else:
+    tables = response.json()["value"]
+
+failed = [t for t in tables if t.get("status") == "Failure"]
+if failed:
+    raise RuntimeError(f"SQL endpoint could not sync: {failed}")
+print(f"SQL endpoint synced: {len(tables)} table(s) checked, none failed")
 
 # METADATA ********************
 
