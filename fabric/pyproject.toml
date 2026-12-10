@@ -17,10 +17,21 @@ dependencies = [
     "msal>=1.31",
     "msal-extensions>=1.2",
     "requests>=2.32",
+    # The warehouse's SQL endpoint over TDS (ODBC Driver 18 with an access
+    # token); imported lazily, so CI needs no driver for the static tests.
+    "pyodbc>=5.1",
+    # Parity and DQ scoring reuse the tested cores: intus_lakehouse.parity
+    # compares view rows, intus_warehouse.dq scores against the manifest, and
+    # the Postgres side is read with the same code the lakehouse parity uses.
+    "intus-lakehouse",
+    "intus-warehouse",
+    "psycopg[binary]>=3.2",
 ]
 
 [tool.uv.sources]
 intus-gen = { workspace = true }
+intus-lakehouse = { workspace = true }
+intus-warehouse = { workspace = true }
 
 [dependency-groups]
 dev = [

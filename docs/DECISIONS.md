@@ -907,6 +907,14 @@ scopes. (c) `azure-identity`: heavier, and its interactive credentials wrap the 
 path; deployment from GitHub Actions will need a service principal or workload
 identity federation when it comes.
 
+**Amended 2026-12-10: browser sign-in by default.** A day after this was written, the
+tenant's Entra ID security defaults refused the device-code flow (AADSTS530035: "blocked
+by security defaults"); it is a common phishing route and is treated as unsafe there.
+`login` now uses the interactive authorization-code flow with PKCE (proof key for code
+exchange), which opens the system browser and redirects to a one-off localhost port;
+same client id, same cache, same scopes. `login --device-code` remains for machines
+without a browser.
+
 ## D-036 — Notebooks address the lakehouse by OneLake path, with no default lakehouse attached (2026-12-09)
 
 **Decision.** Both notebooks build `abfss://<workspace name>@onelake.dfs.fabric.microsoft.com/lh_intus.Lakehouse/...`
@@ -944,3 +952,67 @@ typed inputs and gives the lakehouse a layer of its own worth querying.
 the warehouse port, minus their casts. The cast-loss check in silver is the guarantee
 that removing those casts loses nothing: Postgres's `::date` fails loudly on bad input,
 and Spark's default casts do not.
+
+## D-038 — The warehouse is created once in the portal; everything in it is deployed by code (2026-12-10)
+
+**Decision.** `wh_intus` was created in the Fabric portal. `intus-fabric wh-deploy`
+then applies its tables, procedures and views over the SQL endpoint, and the CLI
+refuses with a pointer to this decision if the warehouse is missing.
+
+**Alternatives considered.** (a) Create it through the REST API like the workspace and
+lakehouse: tried twice, and provisioning failed both times with `PowerBIFeatureDisabled`
+under a message asking the owner to sign in with MFA, although the token carried the MFA
+claim. The same user created it in the portal at once, so the refusal is specific to
+tokens issued to the public client id this tool signs in with (D-035). (b) Register an
+application of our own for the sign-in: more setup (app registration, consent) to
+automate a step that happens once per environment. (c) A warehouse item definition (a
+SQL database project) deployed by Git integration: the route for a later CI/CD step,
+not needed to build the warehouse.
+
+**Consequences.** One manual step per environment, documented in the CLI and README.
+Revisit with the service-principal deployment D-035 already anticipates.
+
+## D-039 — Fabric's unenforced constraints are replaced by assertions inside the build transaction (2026-12-10)
+
+**Decision.** `warehouse.usp_assert_invariants` runs as the last step of `usp_build`,
+inside its transaction, and raises an error listing every violated invariant: unique
+surrogate and natural keys in every dimension, no overlapping SCD2 span, at most one
+current version per employee, unique fact keys, and every one of the 33 fact foreign
+keys resolving. Any violation rolls the whole build back.
+
+**Alternatives considered.** (a) Rely on the declared constraints: Fabric accepts
+PRIMARY KEY, UNIQUE and FOREIGN KEY only as `NOT ENFORCED`, and a duplicate primary key
+was confirmed to insert without error. They are still declared, for the optimiser and
+for Power BI. (b) Trust the transforms, as the Databricks silver layer does (D-024):
+fine for a port proved once by parity, weaker for a warehouse that runs every day.
+(c) Check after commit, in a separate job: would report a broken star schema that
+readers could already see.
+
+**Consequences.** The guarantee Postgres gave with constraints (`DEFERRABLE INITIALLY
+DEFERRED` keys, the `EXCLUDE USING gist` no-overlap rule, the partial unique index on
+`is_current`) is back, at commit time, with the same effect: a broken build never
+becomes visible. It costs a few seconds per build. A test keeps the foreign-key list in
+step with the declared constraints. Verified live: an injected duplicate key raised the
+error and was rolled back.
+
+## D-040 — Point-in-time employee keys are resolved by joins, not scalar functions (2026-12-10)
+
+**Decision.** Every fact procedure joins `dim_employee` twice: once for the version in
+force on the event date, once for the current version, and stores `COALESCE(in force,
+current, -1)`. `SEC_LOGIN_AFTER_TERMINATION` tests "no version covers this date" with
+`NOT EXISTS`. The functions `employee_key_as_of` / `employee_key_best`, which the
+Postgres and Databricks ports keep, do not exist on Fabric.
+
+**Alternatives considered.** (a) The scalar functions, written first: Fabric accepted
+them, but the 520,402-row AI-usage insert ran over ten minutes before being stopped, the
+timing of a per-row lookup rather than a join (the plan was not inspected). (b) An inline table-valued function
+with `OUTER APPLY`: keeps a named contract, but the same correlated `TOP 1` shape, and
+no evidence it would plan differently. (c) A lookup table materialised once per build:
+more machinery than two joins.
+
+**Consequences.** Whole build 78 s at full scale. The current version is exactly what
+`employee_key_best`'s fallback chose (`ORDER BY valid_from DESC LIMIT 1` over the
+surviving versions is the row `is_current` marks), so the stored keys are the same,
+which parity confirmed. The join conditions are repeated in seven procedures; if
+overlapping spans ever reached `dim_employee`, the in-force join would duplicate fact
+rows, and the fact-key uniqueness check (D-039) would fail the build.

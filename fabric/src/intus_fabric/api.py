@@ -168,6 +168,22 @@ class FabricClient:
     def lakehouse(self, workspace_id: str, lakehouse_id: str) -> dict[str, Any]:
         return self.get(f"/workspaces/{workspace_id}/lakehouses/{lakehouse_id}")
 
+    def refresh_sql_endpoint(self, workspace_id: str, lakehouse_id: str) -> None:
+        """Sync the lakehouse's SQL analytics endpoint with OneLake.
+
+        The endpoint discovers Delta tables written by Spark lazily, and was
+        seen listing 1 of 12 freshly written silver tables; anything reading
+        the lakehouse through SQL straight after a Spark write refreshes first.
+        """
+        properties = self.lakehouse(workspace_id, lakehouse_id)["properties"]
+        endpoint_id = properties["sqlEndpointProperties"]["id"]
+        self._post_lro(f"/workspaces/{workspace_id}/sqlEndpoints/{endpoint_id}/refreshMetadata", {})
+
+    def warehouse_server(self, workspace_id: str, warehouse_id: str) -> str:
+        """The TDS host name (`<id>.datawarehouse.fabric.microsoft.com`)."""
+        warehouse = self.get(f"/workspaces/{workspace_id}/warehouses/{warehouse_id}")
+        return warehouse["properties"]["connectionString"]
+
     def upsert_item(
         self, workspace_id: str, display_name: str, item_type: str, parts: list[dict[str, str]]
     ) -> str:

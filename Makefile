@@ -21,7 +21,8 @@ PGDB   ?= intus
 .PHONY: help sync fmt lint test check generate catalog clean \
         up down psql db-status db-clean migrate load build dq-score warehouse \
         land deploy-job run-job parity \
-        fabric-login fabric-status fabric-setup fabric-deploy fabric-upload fabric-build
+        fabric-login fabric-status fabric-setup fabric-deploy fabric-upload fabric-build \
+        fabric-wh-deploy fabric-wh-build fabric-dq-score fabric-parity
 
 # Two traps here, both of which have bitten on the sibling project:
 #  -h        MAKEFILE_LIST is "Makefile .env" (from -include above), and grep
@@ -126,7 +127,7 @@ parity: ## compare intus.gold.* against the legacy warehouse's reporting.* views
 FABRIC_DATA ?= data/raw-full
 FABRIC = cd fabric && uv run intus-fabric
 
-fabric-login: ## sign in to Fabric with a device code (once; the token cache refreshes itself)
+fabric-login: ## sign in to Fabric in the browser (once; the token cache refreshes itself)
 	$(FABRIC) login
 
 fabric-status: ## signed-in user, capacity state, workspace items
@@ -143,3 +144,17 @@ fabric-upload: ## verify FABRIC_DATA against its manifest and upload it to OneLa
 
 fabric-build: ## run the bronze then silver notebooks
 	$(FABRIC) run nb_bronze nb_silver
+
+# The warehouse wh_intus itself is created once in the Fabric portal (D-038);
+# these deploy and run everything inside it.
+fabric-wh-deploy: ## apply the warehouse's migrations, procedures and views
+	$(FABRIC) wh-deploy
+
+fabric-wh-build: ## refresh the lakehouse SQL endpoint, then build the star schema (usp_build)
+	$(FABRIC) wh-build --data ../$(FABRIC_DATA)
+
+fabric-dq-score: ## score the latest warehouse build against FABRIC_DATA's defect manifest
+	$(FABRIC) wh-dq-score --data ../$(FABRIC_DATA)
+
+fabric-parity: ## compare the warehouse's reporting views with Postgres (same extract loaded in both)
+	$(FABRIC) parity

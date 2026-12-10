@@ -118,8 +118,18 @@ def score(
     if resolved is None:
         raise ValueError("no successful transform run to score; run `intus-wh build` first")
 
+    return score_detections(extract_dir, _detected(connection, resolved), resolved)
+
+
+def score_detections(
+    extract_dir: Path, detected: dict[tuple[str, str], set[str]], run_id: int
+) -> Scorecard:
+    """The scoring itself, independent of which database the detections came from.
+
+    ``detected`` maps (rule_code, dataset) to target keys. Split out of
+    ``score`` so the Fabric warehouse can be scored by the same code.
+    """
     seeded = _seeded(extract_dir / MANIFEST_FILENAME)
-    detected = _detected(connection, resolved)
 
     scores: list[RuleScore] = []
     for key in sorted(set(seeded) | set(detected)):
@@ -140,7 +150,7 @@ def score(
             )
         )
 
-    return Scorecard(run_id=resolved, rules=tuple(scores))
+    return Scorecard(run_id=run_id, rules=tuple(scores))
 
 
 def format_scorecard(scorecard: Scorecard) -> str:

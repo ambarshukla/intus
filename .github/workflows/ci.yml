@@ -192,8 +192,9 @@ jobs:
         working-directory: fabric
     # Static only, like the lakehouse job: the silver schema is checked
     # against the generators' registry, the notebook sources and item folders
-    # are checked for format and portability, and the REST/OneLake clients run
-    # against a scripted fake session. Nothing here signs in to Fabric; live
+    # are checked for format and portability, the warehouse T-SQL is checked
+    # against the Postgres schema, views and rules it ports, and the
+    # REST/OneLake clients run against a scripted fake session. Nothing here signs in to Fabric; live
     # runs are manual (see docs/BUILD_LOG.md) until deployment moves to CI.
     steps:
       - uses: actions/checkout@v5

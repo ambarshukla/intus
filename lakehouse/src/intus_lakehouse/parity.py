@@ -162,21 +162,27 @@ def all_match(results: tuple[ViewParity, ...]) -> bool:
     return all(result.ok for result in results)
 
 
-def format_report(results: tuple[ViewParity, ...]) -> str:
-    lines = ["parity: intus.gold.* vs. reporting.* (legacy warehouse)", ""]
+def format_report(
+    results: tuple[ViewParity, ...],
+    *,
+    title: str = "parity: intus.gold.* vs. reporting.* (legacy warehouse)",
+    label: str = "gold",
+) -> str:
+    """``label`` names the ported side (gold, fabric); the legacy side is "warehouse"."""
+    lines = [title, ""]
     for result in results:
         status = "match" if result.ok else "MISMATCH"
         lines.append(
             f"  {result.view:<32} {status:<9} "
-            f"warehouse={result.warehouse_row_count:>5}  gold={result.gold_row_count:>5}"
+            f"warehouse={result.warehouse_row_count:>5}  {label}={result.gold_row_count:>5}"
         )
         if result.column_mismatch:
             lines.append(f"    column mismatch: warehouse={result.warehouse_columns}")
-            lines.append(f"                      gold=     {result.gold_columns}")
+            lines.append(f"                      {label}=     {result.gold_columns}")
             continue
         for diff in result.diffs:
             lines.append(f"    warehouse: {diff.warehouse_row}")
-            lines.append(f"    gold:      {diff.gold_row}")
+            lines.append(f"    {label}:      {diff.gold_row}")
 
     matched = sum(1 for result in results if result.ok)
     lines += ["", f"  views matched: {matched}/{len(results)}"]
