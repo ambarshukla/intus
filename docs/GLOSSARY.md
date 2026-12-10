@@ -344,4 +344,19 @@ Terms used in this project, expanded on first use in the docs and kept here.
   its application id, without the server looking the name up in the directory.
 - **Firewall rule (Azure SQL)** — an IP range allowed to reach the server's public
   endpoint; the special `0.0.0.0` rule admits Azure's own services (Fabric among them).
+- **Semantic model** — Power BI's model layer (formerly "dataset"): tables, relationships,
+  DAX measures and security roles that reports query. In Fabric it is an item.
+- **Direct Lake** — a semantic model storage mode that reads Delta tables in OneLake
+  directly into memory when queried: Import-like speed with no copy and no scheduled import.
+  Over a warehouse it can *fall back* to DirectQuery (e.g. for views or SQL-level security)
+  unless the model says `directLakeBehavior: directLakeOnly`.
+- **Framing** — a Direct Lake "refresh": the model records which Delta version of each
+  table to read. Seconds, no data copied.
+- **DirectQuery** — a storage mode that sends every visual's query to the source as SQL.
+- **TMDL (Tabular Model Definition Language)** — the text format of a semantic model, one
+  file per table, which Git integration commits and the Fabric API accepts.
+- **DAX (Data Analysis Expressions)** — the formula and query language of semantic models.
+  `SUMMARIZECOLUMNS` groups by columns and evaluates measures per group.
+- **`executeQueries`** — the Power BI REST call that runs a DAX query against a semantic
+  model and returns JSON rows.
 

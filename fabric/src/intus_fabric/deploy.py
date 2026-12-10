@@ -42,7 +42,16 @@ from intus_fabric.api import FabricClient
 WORKSPACE_DIR = Path(__file__).resolve().parents[2] / "workspace"
 
 #: Deploy order by item type; anything not listed goes last.
-DEPLOY_ORDER = {"Lakehouse": 0, "MirroredDatabase": 1, "Notebook": 2, "DataPipeline": 3}
+DEPLOY_ORDER = {
+    "Lakehouse": 0,
+    "MirroredDatabase": 1,
+    "Notebook": 2,
+    "SemanticModel": 3,
+    "DataPipeline": 4,
+}
+
+#: Definition files whose `{{...}}` references are resolved (TMDL: a semantic model).
+TEXT_WITH_REFERENCES = {".json", ".py", ".tmdl"}
 
 _REFERENCE = re.compile(r"\{\{([^{}]+)\}\}")
 
@@ -79,7 +88,7 @@ class ItemFolder:
             if not file.is_file():
                 continue
             payload = file.read_bytes()
-            if lookup is not None and file.suffix in {".json", ".py"}:
+            if lookup is not None and file.suffix in TEXT_WITH_REFERENCES:
                 payload = resolve_references(payload.decode("utf-8"), lookup).encode("utf-8")
             parts.append(
                 {

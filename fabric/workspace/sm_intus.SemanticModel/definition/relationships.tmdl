@@ -1,0 +1,15 @@
+relationship fact_ai_usage_date_key_to_dim_date
+	fromColumn: fact_ai_usage.date_key
+	toColumn: dim_date.date_key
+
+relationship fact_ai_usage_department_key_to_dim_department
+	fromColumn: fact_ai_usage.department_key
+	toColumn: dim_department.department_key
+
+relationship fact_usage_daily_date_key_to_dim_date
+	fromColumn: fact_usage_daily.date_key
+	toColumn: dim_date.date_key
+
+relationship fact_usage_daily_product_key_to_dim_product
+	fromColumn: fact_usage_daily.product_key
+	toColumn: dim_product.product_key

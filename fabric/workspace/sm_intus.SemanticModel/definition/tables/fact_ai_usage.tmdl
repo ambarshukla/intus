@@ -1,0 +1,69 @@
+table fact_ai_usage
+
+	measure 'AI Cost USD' = SUM(fact_ai_usage[cost_usd])
+		formatString: #,0.00
+
+	measure 'AI Requests' = COUNTROWS(fact_ai_usage)
+		formatString: #,0
+
+	measure 'AI Cost per Request USD' = DIVIDE([AI Cost USD], [AI Requests])
+		formatString: #,0.0000
+
+	column event_id
+		dataType: string
+		summarizeBy: none
+		sourceColumn: event_id
+
+	column department_key
+		dataType: int64
+		summarizeBy: none
+		isHidden
+		sourceColumn: department_key
+
+	column date_key
+		dataType: int64
+		summarizeBy: none
+		isHidden
+		sourceColumn: date_key
+
+	column model
+		dataType: string
+		summarizeBy: none
+		sourceColumn: model
+
+	column feature
+		dataType: string
+		summarizeBy: none
+		sourceColumn: feature
+
+	column prompt_tokens
+		dataType: int64
+		summarizeBy: sum
+		sourceColumn: prompt_tokens
+
+	column completion_tokens
+		dataType: int64
+		summarizeBy: sum
+		sourceColumn: completion_tokens
+
+	column cost_usd
+		dataType: double
+		summarizeBy: sum
+		sourceColumn: cost_usd
+
+	column latency_ms
+		dataType: int64
+		summarizeBy: sum
+		sourceColumn: latency_ms
+
+	column flagged_by_policy
+		dataType: boolean
+		summarizeBy: none
+		sourceColumn: flagged_by_policy
+
+	partition fact_ai_usage = entity
+		mode: directLake
+		source
+			entityName: fact_ai_usage
+			schemaName: warehouse
+			expressionSource: DatabaseQuery

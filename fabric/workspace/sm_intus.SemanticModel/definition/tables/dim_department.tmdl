@@ -1,0 +1,28 @@
+table dim_department
+
+	column department_key
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: department_key
+
+	column department_code
+		dataType: string
+		summarizeBy: none
+		sourceColumn: department_code
+
+	column department_name
+		dataType: string
+		summarizeBy: none
+		sourceColumn: department_name
+
+	column cost_center
+		dataType: string
+		summarizeBy: none
+		sourceColumn: cost_center
+
+	partition dim_department = entity
+		mode: directLake
+		source
+			entityName: dim_department
+			schemaName: warehouse
+			expressionSource: DatabaseQuery

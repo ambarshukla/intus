@@ -1,5 +1,10 @@
 # Power BI: semantic model, DAX measures, and RLS roles
 
+> **On Fabric (2026-12-10):** `fabric/workspace/sm_intus.SemanticModel/` is a Direct Lake
+> model over the Fabric warehouse's star schema, written as TMDL and deployed by
+> `intus-fabric deploy`; `intus-fabric sm-parity` checks its measures against the T-SQL
+> views (D-044). This page describes the original Databricks DirectQuery model.
+
 Phase 5's model, written as a spec + runbook rather than a binary `.pbix` diff —
 Power BI Desktop's file format isn't something to hand-author blind, and this
 project's own discipline throughout has been "verify against a live system," not

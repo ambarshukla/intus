@@ -1,0 +1,23 @@
+table dim_product
+
+	column product_key
+		dataType: int64
+		summarizeBy: none
+		sourceColumn: product_key
+
+	column product_code
+		dataType: string
+		summarizeBy: none
+		sourceColumn: product_code
+
+	column product_name
+		dataType: string
+		summarizeBy: none
+		sourceColumn: product_name
+
+	partition dim_product = entity
+		mode: directLake
+		source
+			entityName: dim_product
+			schemaName: warehouse
+			expressionSource: DatabaseQuery
