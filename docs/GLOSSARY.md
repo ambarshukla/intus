@@ -234,3 +234,30 @@ Terms used in this project, expanded on first use in the docs and kept here.
   though a chosen RLS role were applied, without needing a second real viewer to test
   against — the BI-layer equivalent of this project's own trick of toggling a single
   account's Databricks group membership to prove Unity Catalog's row filters (D-029).
+- **Microsoft Fabric** — Microsoft's software-as-a-service analytics platform: lakehouse
+  (Spark), warehouse (T-SQL), pipelines, real-time analytics and Power BI over one
+  storage layer, OneLake.
+- **Fabric capacity (F SKU)** — the pool of compute a Fabric workspace runs on, billed
+  per hour while running and nothing while paused. F2 is the smallest.
+- **Workspace (Fabric)** — the container for Fabric items (lakehouses, notebooks,
+  warehouses, reports), assigned to a capacity; also the unit of Git integration and
+  deployment.
+- **OneLake** — Fabric's single storage layer, one per tenant, organised by workspace
+  and item. It speaks the ADLS Gen2 protocol, so ordinary storage tools and `abfss://`
+  paths work against it.
+- **ADLS Gen2 (Azure Data Lake Storage Gen2)** — Azure's hierarchical file storage. Its
+  "DFS" REST protocol writes a file as create → append chunks → flush.
+- **ABFSS** — the `abfss://` URI scheme (Azure Blob File System, secure) Spark uses to
+  address ADLS Gen2 and OneLake paths.
+- **Lakehouse (Fabric)** — a Fabric item holding Delta tables (`Tables/`, here in
+  `bronze`/`silver` schemas) and raw files (`Files/`) in OneLake.
+- **SQL analytics endpoint** — the read-only T-SQL view Fabric generates over a
+  lakehouse's Delta tables. Its table list syncs from OneLake with a lag; the
+  `refreshMetadata` API forces a sync.
+- **Microsoft Entra ID** — Microsoft's identity service (formerly Azure Active
+  Directory), which issues the tokens for Fabric, OneLake and SQL.
+- **Device-code flow** — an OAuth 2.0 sign-in for command-line tools: the tool shows a
+  short code, and the user enters it at a Microsoft URL in any browser.
+- **Item definition (Fabric)** — an item's content as a set of files (for a notebook,
+  `notebook-content.py` plus `.platform`), the same files Git integration commits and
+  the REST API accepts as base64 parts.

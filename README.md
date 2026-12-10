@@ -43,7 +43,14 @@ generators declare is masked, checked against the classification rather than by 
 **`powerbi/` — consumption.** A DirectQuery dashboard over `intus.gold.*` with RLS roles
 mirroring the Unity Catalog personas, so the same access rules hold at the last hop.
 
-All phases are complete. `docs/BUILD_LOG.md` has the running narrative,
+**`fabric/` — the same model on Microsoft Fabric (in progress).** Spark notebooks land
+the extract in a lakehouse (bronze as delivered, silver typed, with no silent cast loss),
+and a T-SQL warehouse will build the star schema from silver with `MERGE`-based SCD2.
+Deployed and run over the Fabric REST and OneLake APIs from item folders in the layout
+Fabric's Git integration uses. So far: bronze and silver, 24/24 tables matching the
+manifest at full scale.
+
+The original phases are complete. `docs/BUILD_LOG.md` has the running narrative,
 `docs/DECISIONS.md` the design decisions with alternatives considered, and
 `docs/data-catalog.md` (generated) the full column-level classification.
 
@@ -181,6 +188,17 @@ make run-job      # run the lakehouse build (deploy-job's changes must be on mai
 
 `DATABRICKS_HOST` (in `.env`, see `.env.example`) points all of these at the right
 workspace.
+
+The Fabric port (`INTUS_FABRIC_WORKSPACE` and `INTUS_FABRIC_CAPACITY` in `.env`; the
+capacity must be running):
+
+```bash
+make fabric-login    # one-time device-code sign-in with your own account
+make fabric-setup    # create the workspace on the capacity, if missing
+make fabric-deploy   # create/update the lakehouse and notebooks from fabric/workspace/
+make fabric-upload   # verify data/raw-full against its manifest, upload to OneLake
+make fabric-build    # run the bronze then silver notebooks
+```
 
 The dashboard: open `powerbi/intus_exec_dashboard.pbix` in
 [Power BI Desktop](https://www.microsoft.com/en-us/power-platform/products/power-bi/desktop)

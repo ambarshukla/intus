@@ -1,0 +1,36 @@
+# Microsoft Fabric port: item definitions under workspace/ (the folder layout
+# Fabric's Git integration uses), and the thin Python that signs in, uploads
+# the extract to OneLake, deploys the items and runs them over the Fabric REST
+# API. As with lakehouse/, the notebooks and SQL are the artefact; this package
+# is plumbing plus the tests that keep the notebooks honest.
+
+[project]
+name = "intus-fabric"
+version = "0.1.0"
+description = "Microsoft Fabric lakehouse and warehouse for the Halcyon dataset"
+requires-python = ">=3.12"
+dependencies = [
+    # The generators' Dataset registry: the silver schema in nb_silver is
+    # checked against it, the same drift test bronze/silver use elsewhere.
+    "intus-gen",
+    # Entra ID device-code sign-in, with the token cache encrypted at rest.
+    "msal>=1.31",
+    "msal-extensions>=1.2",
+    "requests>=2.32",
+]
+
+[tool.uv.sources]
+intus-gen = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "ruff>=0.5",
+]
+
+[project.scripts]
+intus-fabric = "intus_fabric.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
