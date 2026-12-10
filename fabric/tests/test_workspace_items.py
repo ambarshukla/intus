@@ -23,6 +23,7 @@ def test_expected_items_are_present():
         ("nb_bronze", "Notebook"),
         ("nb_silver", "Notebook"),
         ("pl_intus_build", "DataPipeline"),
+        ("sm_intus", "SemanticModel"),
     }
 
 

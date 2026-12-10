@@ -50,8 +50,9 @@ the 19 data-quality rules, and invariant checks inside the build's transaction s
 in for the key constraints Fabric Warehouse does not enforce. At full scale the warehouse catches all
 66 seeded defects with no false positives, and its seven reporting views equal the
 Postgres ones row for row. Deployed and run over the Fabric REST, OneLake and SQL
-endpoints; notebooks, lakehouse and the build pipeline (`pl_intus_build`: bronze → silver →
-warehouse) in the folder layout Fabric's Git integration uses. Around it, `infra/azure/`
+endpoints; notebooks, lakehouse, the build pipeline (`pl_intus_build`: bronze → silver →
+warehouse) and a Direct Lake semantic model over the star schema (`sm_intus`, TMDL, its DAX
+checked against the SQL views) in the folder layout Fabric's Git integration uses. Around it, `infra/azure/`
 (Bicep) declares an Azure Data Lake Storage Gen2 account the extract lands in, read by the
 lakehouse through a OneLake shortcut as the workspace's own identity; an Azure SQL
 database holding the CRM data as the system of record, mirrored into Fabric continuously;
@@ -213,6 +214,7 @@ make fabric-wh-build  # build the star schema (one transaction)
 make fabric-dq-score  # score the build against the defect manifest
 make fabric-parity    # compare the reporting views with Postgres (same extract in both)
 make fabric-pipeline  # the same end to end as one Fabric pipeline run: bronze, silver, warehouse
+make fabric-sm-parity # the Direct Lake semantic model's DAX against the reporting views
 ```
 
 Create the warehouse `wh_intus` once in the Fabric portal first: Fabric refuses to

@@ -23,7 +23,8 @@ PGDB   ?= intus
         land deploy-job run-job parity \
         fabric-login fabric-status fabric-setup fabric-azure fabric-deploy fabric-upload fabric-crm-load \
         fabric-mirror-status fabric-mirror-stop fabric-build \
-        fabric-wh-deploy fabric-wh-build fabric-dq-score fabric-parity fabric-pipeline
+        fabric-wh-deploy fabric-wh-build fabric-dq-score fabric-parity fabric-pipeline \
+        fabric-sm-refresh fabric-sm-parity
 
 # Two traps here, both of which have bitten on the sibling project:
 #  -h        MAKEFILE_LIST is "Makefile .env" (from -include above), and grep
@@ -174,3 +175,9 @@ fabric-parity: ## compare the warehouse's reporting views with Postgres (same ex
 
 fabric-pipeline: ## run pl_intus_build in Fabric: bronze, silver, then the warehouse build
 	$(FABRIC) run pl_intus_build
+
+fabric-sm-refresh: ## frame the Direct Lake semantic model sm_intus on the latest warehouse data
+	$(FABRIC) sm-refresh
+
+fabric-sm-parity: ## compare sm_intus's DAX measures with the warehouse's reporting views
+	$(FABRIC) sm-parity

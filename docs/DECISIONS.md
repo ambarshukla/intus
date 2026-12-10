@@ -1117,3 +1117,29 @@ primary key arrives with one extra column, `MSSQL_System_Uniquifier_<object id>`
 the change feed uses to tell rows apart; silver's column check stopped the first build on
 it, and bronze now drops `MSSQL_System_*` columns by name.
 
+## D-044 — A Direct Lake semantic model over the star schema, checked in DAX against the views (2026-12-10)
+
+**Decision.** `sm_intus` is a Direct Lake semantic model on `wh_intus`'s star-schema
+tables (`dim_date`, `dim_department`, `dim_product`, `fact_ai_usage`,
+`fact_usage_daily`), with relationships and five measures, written as TMDL in
+`fabric/workspace/` and deployed with the other items (the warehouse named by reference,
+D-041). It is set to `directLakeOnly`. `intus-fabric sm-parity` runs one DAX query per
+covered view through Power BI's `executeQueries` and compares the rows with the T-SQL
+view using the same `compare_view` as every other parity check.
+
+**Alternatives considered.** (a) Model the seven `reporting.*` views, as the Databricks
+model did: views cannot be read in Direct Lake, so the model would silently run in
+DirectQuery, and a semantic layer over pre-aggregated views gives users nothing to slice.
+(b) Import mode: a copy to schedule and keep fresh, which is what Direct Lake exists to
+avoid. (c) Cover all seven views: the others rank, share and average over windows, or
+(budget variance) group two facts by a fiscal period that no shared dimension carries;
+Direct Lake allows no calculated tables to bridge that. Two views reproduced exactly,
+honestly scoped, beat seven approximated. (d) Row-level security roles in the model:
+proving them needs a second, non-admin identity to query as (admins bypass roles), so
+security is left to its own change.
+
+**Consequences.** `directLakeOnly` turns a silent fallback into an error, so a passing
+parity run is evidence the queries were served in Direct Lake. Model object names are
+case-insensitive: a measure `Sessions` beside the column `sessions` failed the import,
+and a test now guards it.
+

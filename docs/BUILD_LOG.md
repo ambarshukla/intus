@@ -2,6 +2,26 @@
 
 Newest first. One entry per merged change; what was built and what was learned.
 
+## 2026-12-10 — Fabric port, part 6: a Direct Lake semantic model
+
+`fabric/workspace/sm_intus.SemanticModel/`: TMDL for a Direct Lake model on the warehouse's
+star schema, five tables, four relationships, five measures, `directLakeOnly`.
+`deploy` now resolves references in `.tmdl` files and deploys semantic models after
+notebooks. `intus-fabric sm-refresh` frames it; `sm-parity` compares DAX with the views
+(D-044).
+
+**Predictions, then checked:**
+
+| Prediction | Result |
+|---|---|
+| Fabric imports the hand-written TMDL | ❌ then ✅: a measure `Sessions` clashed with the column `sessions` (names are case-insensitive); renamed `Session Count` |
+| Framing takes seconds | ✅ 16 s, then 11 s |
+| DAX reproduces `rpt_ai_cost_by_department` and `rpt_product_usage_trend` row for row | ✅ 207 and 3,652 rows, first run |
+| Still equal with fallback to DirectQuery forbidden | ✅ (the stored definition read back says `directLakeOnly`) |
+
+`executeQueries` refused the `INFO.*` DAX functions (generic "Failed to execute the DAX
+query"), so the model's settings were confirmed from `getDefinition` instead.
+
 ## 2026-12-10 — Fabric port, part 5: the CRM in Azure SQL, mirrored into Fabric
 
 The four `crm_*` datasets get an operational system of record: `infra/azure/main.bicep`

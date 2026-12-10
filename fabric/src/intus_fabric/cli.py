@@ -21,6 +21,8 @@
     intus-fabric wh-build [--data DIR] refresh the lakehouse SQL endpoint, run usp_build
     intus-fabric wh-dq-score --data DIR  score the latest build against DIR's defect manifest
     intus-fabric parity [--dsn DSN]    compare reporting.* views with the Postgres warehouse
+    intus-fabric sm-refresh            frame the Direct Lake semantic model on the latest data
+    intus-fabric sm-parity             compare the semantic model's DAX with reporting.* views
 
 The warehouse `wh_intus` is created once in the Fabric portal, not by this
 tool: Fabric refuses to provision a warehouse for this tool's sign-in
@@ -45,6 +47,7 @@ from intus_fabric.api import FabricClient, FabricError
 from intus_fabric.azure import AzureError
 from intus_fabric.deploy import deploy
 from intus_fabric.onelake import ADLS_RAW_DIR, DfsWriter
+from intus_fabric.semantic import SemanticModelError
 from intus_fabric.warehouse import WAREHOUSE, WarehouseError
 
 LAKEHOUSE = "lh_intus"
@@ -305,11 +308,57 @@ AZURE_COMMANDS = {
     "mirror-start": _mirror_start,
 }
 
+
+def _semantic_model(client: FabricClient, workspace_id: str):
+    from intus_fabric.semantic import SEMANTIC_MODEL
+
+    item = client.find_item(workspace_id, SEMANTIC_MODEL, "SemanticModel")
+    if not item:
+        raise FabricError(f"{SEMANTIC_MODEL} not found: run `intus-fabric deploy`")
+    return item
+
+
+def _sm_refresh(client: FabricClient, workspace_id: str, args: argparse.Namespace) -> int:
+    from intus_fabric.semantic import PowerBIClient
+
+    started = time.monotonic()
+    PowerBIClient().refresh(workspace_id, _semantic_model(client, workspace_id).id)
+    print(f"  framed in {time.monotonic() - started:.0f}s")
+    return 0
+
+
+def _sm_parity(client: FabricClient, workspace_id: str, args: argparse.Namespace) -> int:
+    from intus_fabric.semantic import PARITY, PowerBIClient, view_rows
+    from intus_lakehouse.parity import all_match, compare_view, format_report
+
+    model = _semantic_model(client, workspace_id)
+    powerbi = PowerBIClient()
+    with _warehouse_connection(client, workspace_id) as connection:
+        results = tuple(
+            compare_view(
+                parity.view,
+                *view_rows(connection, parity),
+                *powerbi.query(workspace_id, model.id, parity),
+            )
+            for parity in PARITY
+        )
+    print(
+        format_report(
+            results,
+            title="parity: sm_intus DAX (Direct Lake) vs. wh_intus reporting.* (T-SQL)",
+            label="dax",
+        )
+    )
+    return 0 if all_match(results) else 1
+
+
 WAREHOUSE_COMMANDS = {
     "wh-deploy": _wh_deploy,
     "wh-build": _wh_build,
     "wh-dq-score": _wh_dq_score,
     "parity": _parity,
+    "sm-refresh": _sm_refresh,
+    "sm-parity": _sm_parity,
 }
 
 
@@ -345,6 +394,8 @@ def main(argv: list[str] | None = None) -> int:
     wh_score.add_argument("--data", type=Path, required=True)
     parity = commands.add_parser("parity")
     parity.add_argument("--dsn", help="Postgres DSN (default: $INTUS_PG_DSN or local docker)")
+    commands.add_parser("sm-refresh")
+    commands.add_parser("sm-parity")
     args = parser.parse_args(argv)
 
     if args.command == "login":
@@ -391,7 +442,13 @@ def main(argv: list[str] | None = None) -> int:
             _require_active(client, args.capacity)
             workspace_id = _workspace_id(client, args.workspace)
             return WAREHOUSE_COMMANDS[args.command](client, workspace_id, args)
-    except (FabricError, WarehouseError, AzureError, auth.NotSignedInError) as error:
+    except (
+        FabricError,
+        WarehouseError,
+        AzureError,
+        SemanticModelError,
+        auth.NotSignedInError,
+    ) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     return 0
