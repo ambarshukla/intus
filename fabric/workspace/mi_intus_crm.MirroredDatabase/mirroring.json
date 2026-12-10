@@ -1,0 +1,18 @@
+{
+  "properties": {
+    "source": {
+      "type": "AzureSqlDatabase",
+      "typeProperties": {
+        "connection": "{{Connection:intus-crm-sql}}",
+        "database": "sqldb-intus-crm"
+      }
+    },
+    "target": {
+      "type": "MountedRelationalDatabase",
+      "typeProperties": {
+        "defaultSchema": "crm",
+        "format": "Delta"
+      }
+    }
+  }
+}

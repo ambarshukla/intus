@@ -1,0 +1,11 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/gitIntegration/platformProperties/2.0.0/schema.json",
+  "metadata": {
+    "type": "MirroredDatabase",
+    "displayName": "mi_intus_crm"
+  },
+  "config": {
+    "version": "2.0",
+    "logicalId": "007da0c6-7830-482a-bbf5-ac0e89bf7ae8"
+  }
+}

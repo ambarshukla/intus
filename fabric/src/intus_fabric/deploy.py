@@ -42,7 +42,7 @@ from intus_fabric.api import FabricClient
 WORKSPACE_DIR = Path(__file__).resolve().parents[2] / "workspace"
 
 #: Deploy order by item type; anything not listed goes last.
-DEPLOY_ORDER = {"Lakehouse": 0, "Notebook": 1, "DataPipeline": 2}
+DEPLOY_ORDER = {"Lakehouse": 0, "MirroredDatabase": 1, "Notebook": 2, "DataPipeline": 3}
 
 _REFERENCE = re.compile(r"\{\{([^{}]+)\}\}")
 
@@ -192,5 +192,7 @@ def deploy(client: FabricClient, workspace_id: str, root: Path = WORKSPACE_DIR) 
             item_id = client.upsert_item(
                 workspace_id, folder.display_name, folder.type, folder.parts(lookup)
             )
+            if folder.type == "MirroredDatabase":
+                client.start_mirroring(workspace_id, item_id)
         deployed[f"{folder.display_name}.{folder.type}"] = item_id
     return deployed

@@ -42,6 +42,7 @@ LOCATION = "uksouth"
 #: Resource providers the template uses; a new subscription has them unregistered.
 PROVIDERS = (
     "Microsoft.Storage",
+    "Microsoft.Sql",
     "Microsoft.OperationalInsights",
     "Microsoft.Insights",
 )

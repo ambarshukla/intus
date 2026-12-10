@@ -196,3 +196,49 @@ def test_existing_connection_to_another_target_is_refused():
     client, _ = _client([FakeResponse(200, {"value": [_connection("https://b/landing")]})])
     with pytest.raises(FabricError, match="points at"):
         client.upsert_cloud_connection("lake", "T", {"server": "https://a"})
+
+
+def test_mirroring_waits_out_initializing_then_starts_and_confirms():
+    client, session = _client(
+        [
+            FakeResponse(200, {"status": "Initializing"}),
+            FakeResponse(200, {"status": "Initialized"}),
+            FakeResponse(200, None),  # startMirroring
+            FakeResponse(200, {"status": "Starting"}),
+            FakeResponse(200, {"status": "Running"}),
+        ]
+    )
+    assert client.start_mirroring("w1", "m1") == {"status": "Running"}
+    assert session.calls[2][1].endswith("/mirroredDatabases/m1/startMirroring")
+
+
+def test_rejected_mirror_definition_is_raised_not_reported_as_started():
+    """startMirroring answers 200; the rejection only appears in the status."""
+    error = {"errorCode": "UserError", "message": "Unsupported target type"}
+    client, _ = _client(
+        [
+            FakeResponse(200, {"status": "Initialized"}),
+            FakeResponse(200, None),
+            FakeResponse(200, {"status": "Stopped", "error": error}),
+        ]
+    )
+    with pytest.raises(FabricError, match="Unsupported target type"):
+        client.start_mirroring("w1", "m1")
+
+
+def test_workspace_role_is_added_once():
+    assigned = {"value": [{"principal": {"id": "p1"}, "role": "Contributor"}]}
+    client, session = _client([FakeResponse(200, assigned)])
+    assert client.ensure_workspace_role("w1", "p1", "ServicePrincipal", "Contributor") is False
+    client, session = _client([FakeResponse(200, {"value": []}), FakeResponse(201, {})])
+    assert client.ensure_workspace_role("w1", "p2", "ServicePrincipal", "Contributor") is True
+    assert session.calls[1][2]["json"] == {
+        "principal": {"id": "p2", "type": "ServicePrincipal"},
+        "role": "Contributor",
+    }
+
+
+def test_stopping_a_stopped_mirror_sends_nothing():
+    client, session = _client([FakeResponse(200, {"status": "Stopped"})])
+    client.stop_mirroring("w1", "m1")
+    assert len(session.calls) == 1

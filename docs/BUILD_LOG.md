@@ -2,6 +2,34 @@
 
 Newest first. One entry per merged change; what was built and what was learned.
 
+## 2026-12-10 — Fabric port, part 5: the CRM in Azure SQL, mirrored into Fabric
+
+The four `crm_*` datasets get an operational system of record: `infra/azure/main.bicep`
+adds an Azure SQL server (Entra-only sign-in, system-assigned identity, firewall for
+Azure services and the loading machine) and a free-offer serverless database that pauses
+rather than bills when its allowance runs out. `intus-fabric crm-load` creates `crm.*`
+from `fabric/azure_sql/crm.sql` (typed, no keys: the seeded duplicate and orphans must
+be representable), loads the CSVs, checks counts against the manifest, and creates a
+contained user for the workspace identity with the four permissions mirroring needs.
+`fabric/workspace/mi_intus_crm.MirroredDatabase/` mirrors the whole database;
+`deploy` creates and starts it. `nb_bronze` reads the CRM datasets from the mirror, cast
+back to strings, and `upload` no longer sends them to ADLS (D-043).
+`mirror-status | mirror-stop | mirror-start` watch and control it.
+
+**Predictions, then checked:**
+
+| Prediction | Result |
+|---|---|
+| The database is created on the free offer, pausing when the allowance runs out | ✅ `useFreeLimit`, `AutoPause`, read back from ARM |
+| A `WITH SID ..., TYPE = E` user works for the workspace identity, no Graph lookup | ✅ |
+| Tables replicate within about 5 minutes, heaps without primary keys included | ❌ then ✅. Three failures first: target type must be `MountedRelationalDatabase` (rejected only in the status, not by `startMirroring`); a new mirror refuses to start while `Initializing`; tables stuck at `Initialized`, 0 rows, SQL error 22736 "landing zone", until the SQL server's identity got write access to the workspace (the portal grants it per item; the API cannot). Then one minute |
+| Bronze sees the same columns from the mirror as from the CSV | ❌ a heap is mirrored with an extra `MSSQL_System_Uniquifier_<object id>` column; silver's column check stopped the build, bronze now drops it |
+| Same results | ✅ 66/66 defects (all 11 CRM ones come through the mirror), 7/7 views equal Postgres; pipeline 320 s |
+| A change in Azure SQL shows in the mirror within a minute | ✅ 41 s, and 31 s for the change back |
+
+The free database used about 2,200 vCore-seconds in its first hour awake, about 2% of the
+month's allowance.
+
 ## 2026-12-10 — Fabric port, part 4: the Azure ring (ADLS Gen2, shortcut, logs)
 
 `infra/azure/main.bicep` declares resource group `rg-intus`: an ADLS Gen2 account with

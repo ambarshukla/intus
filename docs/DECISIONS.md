@@ -1081,3 +1081,39 @@ subscription's Owner role carries a condition that blocks assigning the privileg
 (Owner, User Access Administrator, Role Based Access Control Administrator); the two data
 roles assigned here are not among them.
 
+## D-043 — The CRM datasets come from Azure SQL through Fabric mirroring (2026-12-10)
+
+**Decision.** The four `crm_*` datasets now have an operational system of record: Azure
+SQL database `sqldb-intus-crm` (free offer, Entra-only sign-in), tables `crm.*` with typed
+columns and **no keys**, loaded by `intus-fabric crm-load`. Fabric mirrors the whole
+database as `mi_intus_crm` (definition in `fabric/workspace/`, connection by reference,
+started by `deploy`), and `nb_bronze` reads those four tables from the mirror, casting
+each column back to the string the CSV carried; the other eight datasets still arrive as
+files. The connection authenticates as the workspace identity, which has a contained user
+in the database with exactly the four permissions mirroring documents. The SQL server's
+own managed identity, which writes the change feed into OneLake, is a Contributor on the
+workspace.
+
+**Alternatives considered.** (a) Keys on the CRM tables, as a real CRM would have: the
+seeded duplicate account and orphan opportunities could then not exist, and the warehouse's
+data-quality score would be measuring the loader instead of the detection. The scenario
+is a CRM that lets those through. (b) A pipeline Copy activity from Azure SQL: a batch
+copy to schedule and keep incremental by hand, where mirroring replicates changes
+continuously at no compute charge. (c) A Fabric SQL database instead of Azure SQL: no
+Azure resource to manage, but then nothing in the project shows an Azure source, the
+common case. (d) Item-level Read/Write for the SQL server's identity on the mirrored
+item, which is what the portal grants: Fabric's public API has no call for it, so the
+identity gets the narrowest workspace role that can write. It is a Contributor on a
+workspace that only this project's items live in.
+
+**Consequences.** Found live, each one a failed first attempt: the mirror's target type
+must be `MountedRelationalDatabase` (`MirroredDatabase` is refused, and only in the
+status, `startMirroring` itself answers 200); a just-created mirror refuses to start while
+`Initializing`; and without write access for the server's identity, the tables sit at
+`Initialized` with 0 rows while `sys.dm_change_feed_errors` repeats error 22736, "Error
+occurred while interacting with landing zone". A minute after the role was granted, all
+four tables were replicating, heaps without primary keys included. A table without a
+primary key arrives with one extra column, `MSSQL_System_Uniquifier_<object id>`, that
+the change feed uses to tell rows apart; silver's column check stopped the first build on
+it, and bronze now drops `MSSQL_System_*` columns by name.
+

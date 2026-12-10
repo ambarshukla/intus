@@ -132,9 +132,14 @@ class DfsWriter:
         directory: Path,
         prefix: str = LANDING_DIR,
         log: Callable[[str], None] = print,
+        exclude: frozenset[str] = frozenset(),
     ) -> int:
-        """Verify `directory` against its manifest, then upload it under `prefix`."""
-        files = verify_extract(directory)
+        """Verify `directory` against its manifest, then upload it under `prefix`.
+
+        Datasets in `exclude` are verified but not sent: their system of
+        record is elsewhere. The manifest always goes, whole.
+        """
+        files = [f for f in verify_extract(directory) if f.dataset not in exclude]
         total = 0
         for entry in [*files, ManifestFile("manifest", "manifest.json", 0, "")]:
             sent = self.upload(directory / entry.path, f"{prefix}/{entry.path}")
