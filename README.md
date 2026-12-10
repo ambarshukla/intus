@@ -55,9 +55,10 @@ warehouse) and a Direct Lake semantic model over the star schema (`sm_intus`, TM
 checked against the SQL views) in the folder layout Fabric's Git integration uses. Around it, `infra/azure/`
 (Bicep) declares an Azure Data Lake Storage Gen2 account the extract lands in, read by the
 lakehouse through a OneLake shortcut as the workspace's own identity; an Azure SQL
-database holding the CRM data as the system of record, mirrored into Fabric continuously;
+database holding the CRM data as the system of record, copied into Fabric by mirroring;
 and a Log Analytics workspace for their logs. Entra ID sign-in throughout, no keys or
-passwords.
+passwords. The data is a fixed synthetic extract, not a live feed: nothing runs on a
+schedule, and the mirror is started for a one-off sync and stopped again.
 
 The original phases are complete. `docs/BUILD_LOG.md` has the running narrative,
 `docs/DECISIONS.md` the design decisions with alternatives considered, and
