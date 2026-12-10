@@ -1,10 +1,14 @@
-"""Upload the generated extract to a lakehouse's Files area in OneLake.
+"""Upload the generated extract over the ADLS Gen2 "DFS" protocol.
 
-OneLake speaks the Azure Data Lake Storage Gen2 (ADLS Gen2) "DFS" protocol,
-so a file is written in three calls, the same as against any ADLS Gen2
-account: create an empty file, append the bytes in chunks, then flush at the
-final length to commit. Nothing Fabric-specific is needed beyond the endpoint
-and a token for the Storage resource.
+Azure Data Lake Storage Gen2 (ADLS Gen2) and OneLake speak the same protocol,
+so one writer serves both: a file is written in three calls, create an empty
+file, append the bytes in chunks, then flush at the final length to commit.
+Only the root URL differs (`DfsWriter.for_adls`, `DfsWriter.for_lakehouse`),
+and a token for the Storage resource works for either.
+
+Since the Azure ring (D-042) the extract lands in an ADLS Gen2 container, and
+the lakehouse sees it through a OneLake shortcut at `Files/landing/raw`;
+`for_lakehouse` remains for writing straight into a lakehouse's Files area.
 
 Every file is checked against the generator's manifest (row count is checked
 later, by the bronze notebook; here it is the sha256) *before* it is sent, so
@@ -27,8 +31,10 @@ from intus_fabric import auth
 ENDPOINT = "https://onelake.dfs.fabric.microsoft.com"
 API_VERSION = "2023-11-03"
 CHUNK_BYTES = 8 * 1024 * 1024
-#: Where in the lakehouse's Files area the raw extract lands; bronze reads it.
+#: Where in the lakehouse's Files area bronze reads the raw extract.
 LANDING_DIR = "Files/landing/raw"
+#: Folder inside the ADLS `landing` container that the shortcut points at.
+ADLS_RAW_DIR = "raw"
 
 
 class ManifestMismatchError(RuntimeError):
@@ -80,17 +86,25 @@ def _chunks(path: Path, size: int) -> Iterator[bytes]:
             yield block
 
 
-class OneLakeWriter:
+class DfsWriter:
     def __init__(
         self,
-        workspace_id: str,
-        lakehouse_id: str,
+        root: str,
         token_provider: Callable[[], str] = lambda: auth.token(auth.STORAGE_SCOPE),
         session: requests.Session | None = None,
     ) -> None:
-        self._root = f"{ENDPOINT}/{workspace_id}/{lakehouse_id}"
+        self._root = root.rstrip("/")
         self._token = token_provider
         self._session = session or requests.Session()
+
+    @classmethod
+    def for_lakehouse(cls, workspace_id: str, lakehouse_id: str, **kwargs) -> DfsWriter:
+        return cls(f"{ENDPOINT}/{workspace_id}/{lakehouse_id}", **kwargs)
+
+    @classmethod
+    def for_adls(cls, dfs_endpoint: str, container: str, **kwargs) -> DfsWriter:
+        """`dfs_endpoint` is the account's `https://<account>.dfs.core.windows.net/`."""
+        return cls(f"{dfs_endpoint.rstrip('/')}/{container}", **kwargs)
 
     def _call(self, method: str, url: str, **kwargs) -> requests.Response:
         headers = {"Authorization": f"Bearer {self._token()}", "x-ms-version": API_VERSION}
@@ -101,7 +115,7 @@ class OneLakeWriter:
         return response
 
     def upload(self, local: Path, remote_path: str) -> int:
-        """Write `local` to `remote_path` (relative to the lakehouse root)."""
+        """Write `local` to `remote_path` (relative to the root)."""
         url = f"{self._root}/{remote_path}"
         # PUT ?resource=file creates the file (and any missing parent
         # directories), replacing an existing one: a rerun is idempotent.
@@ -113,11 +127,17 @@ class OneLakeWriter:
         self._call("PATCH", f"{url}?action=flush&position={position}")
         return position
 
-    def upload_extract(self, directory: Path, log: Callable[[str], None] = print) -> int:
+    def upload_extract(
+        self,
+        directory: Path,
+        prefix: str = LANDING_DIR,
+        log: Callable[[str], None] = print,
+    ) -> int:
+        """Verify `directory` against its manifest, then upload it under `prefix`."""
         files = verify_extract(directory)
         total = 0
         for entry in [*files, ManifestFile("manifest", "manifest.json", 0, "")]:
-            sent = self.upload(directory / entry.path, f"{LANDING_DIR}/{entry.path}")
+            sent = self.upload(directory / entry.path, f"{prefix}/{entry.path}")
             total += sent
             log(f"  {entry.path}: {sent:,} bytes")
         return total

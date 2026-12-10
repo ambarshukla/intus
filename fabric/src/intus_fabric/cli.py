@@ -3,7 +3,11 @@
     intus-fabric login [--device-code] browser sign-in (once); device code if no browser
     intus-fabric status                who is signed in, capacity state, workspace items
     intus-fabric setup                 create the workspace on the capacity, if missing
-    intus-fabric upload --data DIR     verify DIR against its manifest, upload to OneLake
+    intus-fabric azure-deploy [--what-if]
+                                       deploy infra/azure/main.bicep (the Azure ring) and
+                                       the Fabric connections to it
+    intus-fabric upload --data DIR     verify DIR against its manifest, upload to the
+                                       ADLS landing container (the lakehouse's shortcut)
     intus-fabric deploy                create/update the items in fabric/workspace/
     intus-fabric run ITEM...           run notebooks/pipelines in order, stop at the first failure
     intus-fabric schedule ITEM --daily HH:MM [--enable]
@@ -33,11 +37,14 @@ from pathlib import Path
 
 from intus_fabric import auth
 from intus_fabric.api import FabricClient, FabricError
+from intus_fabric.azure import AzureError
 from intus_fabric.deploy import deploy
-from intus_fabric.onelake import OneLakeWriter
+from intus_fabric.onelake import ADLS_RAW_DIR, DfsWriter
 from intus_fabric.warehouse import WAREHOUSE, WarehouseError
 
 LAKEHOUSE = "lh_intus"
+#: Fabric connection to the ADLS landing container, named in the lakehouse's shortcuts.
+LAKE_CONNECTION = "intus-adls-landing"
 
 
 def _workspace_id(client: FabricClient, name: str) -> str:
@@ -167,6 +174,52 @@ def _parity(client: FabricClient, workspace_id: str, args: argparse.Namespace) -
     return 0 if all_match(results) else 1
 
 
+def _azure_deploy(client: FabricClient, workspace_id: str, args: argparse.Namespace) -> int:
+    from intus_fabric import azure
+
+    identity = client.ensure_workspace_identity(workspace_id)
+    arm = azure.ArmClient()
+    me = azure.token_claims(auth.token(auth.ARM_SCOPE))
+    for namespace in arm.register_providers():
+        print(f"  registered resource provider {namespace}")
+    arm.ensure_resource_group(azure.RESOURCE_GROUP, azure.LOCATION)
+    template = azure.compile_bicep()
+    params = azure.parameters(
+        {"adminObjectId": me["oid"], "workspaceIdentityObjectId": identity["servicePrincipalId"]}
+    )
+    print(f"what-if against resource group {azure.RESOURCE_GROUP}:")
+    changes = arm.what_if(azure.RESOURCE_GROUP, azure.DEPLOYMENT, template, params)
+    print("\n".join(azure.format_changes(changes)) or "  (no changes)")
+    if args.what_if:
+        return 0
+    started = time.monotonic()
+    print("deploying ...", flush=True)
+    outputs = arm.deploy(azure.RESOURCE_GROUP, azure.DEPLOYMENT, template, params)
+    print(f"  deployed in {time.monotonic() - started:.0f}s")
+    for name, value in outputs.items():
+        print(f"  {name:<22} {value}")
+    connection = client.upsert_cloud_connection(
+        LAKE_CONNECTION,
+        "AzureDataLakeStorage",
+        {"server": outputs["dfsEndpoint"].rstrip("/"), "path": outputs["landingContainer"]},
+    )
+    print(f"  connection {LAKE_CONNECTION}: {connection}")
+    return 0
+
+
+def _upload(client: FabricClient, workspace_id: str, args: argparse.Namespace) -> int:
+    from intus_fabric import azure
+
+    outputs = azure.ArmClient().outputs()
+    writer = DfsWriter.for_adls(outputs["dfsEndpoint"], outputs["landingContainer"])
+    started = time.monotonic()
+    sent = writer.upload_extract(args.data, prefix=ADLS_RAW_DIR)
+    print(f"uploaded {sent / 1e6:.1f} MB in {time.monotonic() - started:.0f}s")
+    return 0
+
+
+AZURE_COMMANDS = {"azure-deploy": _azure_deploy, "upload": _upload}
+
 WAREHOUSE_COMMANDS = {
     "wh-deploy": _wh_deploy,
     "wh-build": _wh_build,
@@ -184,6 +237,8 @@ def main(argv: list[str] | None = None) -> int:
     login.add_argument("--device-code", action="store_true")
     commands.add_parser("status")
     commands.add_parser("setup")
+    azure_deploy = commands.add_parser("azure-deploy")
+    azure_deploy.add_argument("--what-if", action="store_true", help="preview only")
     upload = commands.add_parser("upload")
     upload.add_argument("--data", type=Path, required=True)
     commands.add_parser("deploy")
@@ -226,15 +281,9 @@ def main(argv: list[str] | None = None) -> int:
             workspace_id = _workspace_id(client, args.workspace)
             for name in deploy(client, workspace_id):
                 print(f"  deployed {name}")
-        elif args.command == "upload":
-            _require_active(client, args.capacity)
+        elif args.command in AZURE_COMMANDS:
             workspace_id = _workspace_id(client, args.workspace)
-            lakehouse = client.find_item(workspace_id, LAKEHOUSE, "Lakehouse")
-            if not lakehouse:
-                raise FabricError(f"{LAKEHOUSE} not found: run `intus-fabric deploy` first")
-            started = time.monotonic()
-            sent = OneLakeWriter(workspace_id, lakehouse.id).upload_extract(args.data)
-            print(f"uploaded {sent / 1e6:.1f} MB in {time.monotonic() - started:.0f}s")
+            return AZURE_COMMANDS[args.command](client, workspace_id, args)
         elif args.command == "run":
             _require_active(client, args.capacity)
             workspace_id = _workspace_id(client, args.workspace)
@@ -252,7 +301,7 @@ def main(argv: list[str] | None = None) -> int:
             _require_active(client, args.capacity)
             workspace_id = _workspace_id(client, args.workspace)
             return WAREHOUSE_COMMANDS[args.command](client, workspace_id, args)
-    except (FabricError, WarehouseError, auth.NotSignedInError) as error:
+    except (FabricError, WarehouseError, AzureError, auth.NotSignedInError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     return 0

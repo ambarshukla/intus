@@ -1049,3 +1049,35 @@ the sync, build 74 s), 66/66 defects detected. Schedules are not part of an item
 definition; `intus-fabric schedule` creates or updates one daily schedule, disabled
 unless `--enable` is given (the capacity is paused most of the time, and a scheduled run
 on a paused capacity would fail).
+
+## D-042 — The Azure ring: Bicep through ARM, Entra ID only, no Key Vault (2026-12-10)
+
+**Decision.** `infra/azure/main.bicep` declares the Azure resources around the Fabric
+workspace in one resource group: an ADLS Gen2 account (account keys and SAS disabled),
+a capped Log Analytics workspace, and role assignments (the loading user writes the lake;
+the Fabric workspace identity only reads it). `intus-fabric azure-deploy` compiles it with
+`az bicep build` and sends it to ARM over REST with the tool's existing sign-in, what-if
+first. The extract now lands in ADLS, and `lh_intus` reads it through a OneLake shortcut
+at the same path bronze always read (`Files/landing/raw`), declared in the lakehouse's
+`shortcuts.metadata.json` and authenticated by a connection using the workspace identity.
+
+**Alternatives considered.** (a) Terraform: portable across clouds, but needs a state
+file and a place to keep it, which on Azure means a storage account created before the
+template that is meant to create storage accounts; Bicep keeps no state, and what-if
+previews against the live resources. (b) `az deployment group create`: the standard path,
+documented in `infra/azure/README.md`, but it needs a second sign-in (`az login`) and
+token cache; the Azure CLI's public client id this tool already signs in with is
+pre-authorised for ARM, so one sign-in covers Fabric, OneLake, SQL and ARM. (c) A Key
+Vault: there is no secret to put in it. Every hop authenticates with an Entra identity
+(the user, the workspace identity), so a vault would only be there to tick a box. It
+becomes necessary the day a source only accepts a key or password. (d) Copy from ADLS
+into OneLake (a pipeline Copy activity): a second copy of the same files to keep in step,
+where a shortcut reads them in place.
+
+**Consequences.** Bronze is unchanged: the shortcut sits where uploaded files used to.
+The old folder had to be deleted first: Fabric refuses a shortcut whose name collides
+with a real folder (409 `NameConflictError`), even with `CreateOrOverwrite`. The
+subscription's Owner role carries a condition that blocks assigning the privileged roles
+(Owner, User Access Administrator, Role Based Access Control Administrator); the two data
+roles assigned here are not among them.
+

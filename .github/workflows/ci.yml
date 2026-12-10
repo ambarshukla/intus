@@ -194,8 +194,9 @@ jobs:
     # against the generators' registry, the notebook sources and item folders
     # are checked for format and portability, the warehouse T-SQL is checked
     # against the Postgres schema, views and rules it ports, and the
-    # REST/OneLake clients run against a scripted fake session. Nothing here signs in to Fabric; live
-    # runs are manual (see docs/BUILD_LOG.md) until deployment moves to CI.
+    # REST/OneLake/ARM clients run against a scripted fake session, and the Bicep template is
+    # compiled by the Azure CLI the runner image ships with. Nothing here signs in to Fabric or
+    # Azure; live runs are manual (see docs/BUILD_LOG.md) until deployment moves to CI.
     steps:
       - uses: actions/checkout@v5
 

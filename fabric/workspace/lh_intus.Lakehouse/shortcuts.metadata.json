@@ -1,0 +1,14 @@
+[
+  {
+    "name": "raw",
+    "path": "/Files/landing",
+    "target": {
+      "type": "AdlsGen2",
+      "adlsGen2": {
+        "location": "{{Connection:intus-adls-landing.location}}",
+        "subpath": "/landing/raw",
+        "connectionId": "{{Connection:intus-adls-landing}}"
+      }
+    }
+  }
+]
