@@ -21,7 +21,8 @@ PGDB   ?= intus
 .PHONY: help sync fmt lint test check generate catalog clean \
         up down psql db-status db-clean migrate load build dq-score warehouse \
         land deploy-job run-job parity \
-        fabric-login fabric-status fabric-setup fabric-azure fabric-deploy fabric-upload fabric-build \
+        fabric-login fabric-status fabric-setup fabric-azure fabric-deploy fabric-upload fabric-crm-load \
+        fabric-mirror-status fabric-mirror-stop fabric-build \
         fabric-wh-deploy fabric-wh-build fabric-dq-score fabric-parity fabric-pipeline
 
 # Two traps here, both of which have bitten on the sibling project:
@@ -136,14 +137,23 @@ fabric-status: ## signed-in user, capacity state, workspace items
 fabric-setup: ## create the Fabric workspace on the capacity, if missing
 	$(FABRIC) setup
 
-fabric-azure: ## deploy infra/azure/main.bicep (storage, logs) and the Fabric connection to it
+fabric-azure: ## deploy infra/azure/main.bicep (storage, SQL, logs) and the Fabric connections
 	$(FABRIC) azure-deploy
 
 fabric-deploy: ## create/update the items in fabric/workspace/ (incl. the lakehouse's shortcuts)
 	$(FABRIC) deploy
 
-fabric-upload: ## verify FABRIC_DATA against its manifest and upload it to the ADLS landing container
+fabric-upload: ## verify FABRIC_DATA, upload all but the CRM datasets to the ADLS landing container
 	$(FABRIC) upload --data ../$(FABRIC_DATA)
+
+fabric-crm-load: ## load FABRIC_DATA's CRM datasets into the Azure SQL CRM database
+	$(FABRIC) crm-load --data ../$(FABRIC_DATA)
+
+fabric-mirror-status: ## the CRM database's mirror in Fabric: state and rows per table
+	$(FABRIC) mirror-status
+
+fabric-mirror-stop: ## stop the CRM mirror at the end of a session (starting again reseeds)
+	$(FABRIC) mirror-stop
 
 fabric-build: ## run the bronze then silver notebooks
 	$(FABRIC) run nb_bronze nb_silver

@@ -6,8 +6,13 @@
     intus-fabric azure-deploy [--what-if]
                                        deploy infra/azure/main.bicep (the Azure ring) and
                                        the Fabric connections to it
-    intus-fabric upload --data DIR     verify DIR against its manifest, upload to the
-                                       ADLS landing container (the lakehouse's shortcut)
+    intus-fabric upload --data DIR     verify DIR against its manifest, upload all but the
+                                       CRM datasets to the ADLS landing container
+    intus-fabric crm-load --data DIR   load DIR's CRM datasets into the Azure SQL database
+                                       and let the workspace identity mirror it
+    intus-fabric mirror-status         the CRM mirror's state and per-table progress
+    intus-fabric mirror-stop | mirror-start
+                                       stop replicating (end of a session), or start again
     intus-fabric deploy                create/update the items in fabric/workspace/
     intus-fabric run ITEM...           run notebooks/pipelines in order, stop at the first failure
     intus-fabric schedule ITEM --daily HH:MM [--enable]
@@ -45,6 +50,9 @@ from intus_fabric.warehouse import WAREHOUSE, WarehouseError
 LAKEHOUSE = "lh_intus"
 #: Fabric connection to the ADLS landing container, named in the lakehouse's shortcuts.
 LAKE_CONNECTION = "intus-adls-landing"
+#: Fabric connection to the CRM database, named in the mirrored database's definition.
+CRM_CONNECTION = "intus-crm-sql"
+MIRROR = "mi_intus_crm"
 
 
 def _workspace_id(client: FabricClient, name: str) -> str:
@@ -185,7 +193,13 @@ def _azure_deploy(client: FabricClient, workspace_id: str, args: argparse.Namesp
     arm.ensure_resource_group(azure.RESOURCE_GROUP, azure.LOCATION)
     template = azure.compile_bicep()
     params = azure.parameters(
-        {"adminObjectId": me["oid"], "workspaceIdentityObjectId": identity["servicePrincipalId"]}
+        {
+            "adminObjectId": me["oid"],
+            "adminLogin": me.get("upn") or me["unique_name"],
+            "workspaceIdentityObjectId": identity["servicePrincipalId"],
+            # The loading machine's public IP, kept in .env, never in the repo.
+            "clientIp": os.environ.get("INTUS_AZURE_CLIENT_IP", ""),
+        }
     )
     print(f"what-if against resource group {azure.RESOURCE_GROUP}:")
     changes = arm.what_if(azure.RESOURCE_GROUP, azure.DEPLOYMENT, template, params)
@@ -204,21 +218,92 @@ def _azure_deploy(client: FabricClient, workspace_id: str, args: argparse.Namesp
         {"server": outputs["dfsEndpoint"].rstrip("/"), "path": outputs["landingContainer"]},
     )
     print(f"  connection {LAKE_CONNECTION}: {connection}")
+    connection = client.upsert_cloud_connection(
+        CRM_CONNECTION,
+        "SQL",
+        {"server": outputs["sqlServerFqdn"], "database": outputs["crmDatabase"]},
+        encryption="Encrypted",
+    )
+    print(f"  connection {CRM_CONNECTION}: {connection}")
+    # Mirroring writes through the SQL server's own managed identity, which
+    # needs write access to the mirrored item. The portal grants it per item;
+    # the API cannot, so it gets the narrowest workspace role that writes (D-043).
+    if client.ensure_workspace_role(
+        workspace_id, outputs["sqlServerPrincipalId"], "ServicePrincipal", "Contributor"
+    ):
+        print("  SQL server identity added to the workspace as Contributor")
     return 0
 
 
 def _upload(client: FabricClient, workspace_id: str, args: argparse.Namespace) -> int:
-    from intus_fabric import azure
+    from intus_fabric import azure, crm
 
     outputs = azure.ArmClient().outputs()
     writer = DfsWriter.for_adls(outputs["dfsEndpoint"], outputs["landingContainer"])
     started = time.monotonic()
-    sent = writer.upload_extract(args.data, prefix=ADLS_RAW_DIR)
+    # The CRM datasets go to the CRM database instead (`crm-load`).
+    sent = writer.upload_extract(
+        args.data, prefix=ADLS_RAW_DIR, exclude=frozenset(crm.CRM_DATASETS)
+    )
     print(f"uploaded {sent / 1e6:.1f} MB in {time.monotonic() - started:.0f}s")
     return 0
 
 
-AZURE_COMMANDS = {"azure-deploy": _azure_deploy, "upload": _upload}
+def _crm_load(client: FabricClient, workspace_id: str, args: argparse.Namespace) -> int:
+    from intus_fabric import azure, crm, warehouse
+
+    outputs = azure.ArmClient().outputs()
+    identity = client.ensure_workspace_identity(workspace_id)
+    started = time.monotonic()
+    with warehouse.connect(outputs["sqlServerFqdn"], outputs["crmDatabase"]) as connection:
+        crm.load(connection, args.data)
+        # The workspace identity's display name is the workspace's name.
+        crm.grant_workspace_identity(connection, args.workspace, identity["applicationId"])
+    print(f"  loaded in {time.monotonic() - started:.0f}s; {args.workspace} may mirror it")
+    return 0
+
+
+def _mirror(client: FabricClient, workspace_id: str):
+    item = client.find_item(workspace_id, MIRROR, "MirroredDatabase")
+    if not item:
+        raise FabricError(f"{MIRROR} not found: run `intus-fabric deploy`")
+    return item
+
+
+def _mirror_stop(client: FabricClient, workspace_id: str, args: argparse.Namespace) -> int:
+    client.stop_mirroring(workspace_id, _mirror(client, workspace_id).id)
+    print(f"{MIRROR}: stopped (starting again reseeds every table)")
+    return 0
+
+
+def _mirror_start(client: FabricClient, workspace_id: str, args: argparse.Namespace) -> int:
+    status = client.start_mirroring(workspace_id, _mirror(client, workspace_id).id)
+    print(f"{MIRROR}: {status.get('status')}")
+    return 0
+
+
+def _mirror_status(client: FabricClient, workspace_id: str, args: argparse.Namespace) -> int:
+    item = _mirror(client, workspace_id)
+    status = client.mirroring_status(workspace_id, item.id)
+    print(f"{MIRROR}: {status.get('status')}")
+    for table in client.tables_mirroring_status(workspace_id, item.id):
+        metrics = table.get("metrics", {})
+        print(
+            f"  {table['sourceSchemaName']}.{table['sourceTableName']:<18} "
+            f"{table['status']:<12} rows={metrics.get('processedRows', 0):>7,} "
+            f"last sync {metrics.get('lastSyncDateTime', '-')}"
+        )
+    return 0
+
+
+AZURE_COMMANDS = {
+    "azure-deploy": _azure_deploy,
+    "upload": _upload,
+    "crm-load": _crm_load,
+    "mirror-status": _mirror_status,
+    "mirror-stop": _mirror_stop,
+    "mirror-start": _mirror_start,
+}
 
 WAREHOUSE_COMMANDS = {
     "wh-deploy": _wh_deploy,
@@ -241,6 +326,11 @@ def main(argv: list[str] | None = None) -> int:
     azure_deploy.add_argument("--what-if", action="store_true", help="preview only")
     upload = commands.add_parser("upload")
     upload.add_argument("--data", type=Path, required=True)
+    crm_load = commands.add_parser("crm-load")
+    crm_load.add_argument("--data", type=Path, required=True)
+    commands.add_parser("mirror-status")
+    commands.add_parser("mirror-stop")
+    commands.add_parser("mirror-start")
     commands.add_parser("deploy")
     run = commands.add_parser("run")
     run.add_argument("items", nargs="+", help="notebook or pipeline names")

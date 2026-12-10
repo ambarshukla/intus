@@ -326,3 +326,22 @@ Terms used in this project, expanded on first use in the docs and kept here.
   ...); a subscription must register a provider before creating its resources.
 - **Log Analytics workspace** — Azure Monitor's log store, queried in KQL (Kusto Query
   Language). A **diagnostic setting** on a resource sends its logs there.
+- **Mirroring (Fabric)** — continuous replication of an operational database (here Azure
+  SQL) into OneLake as Delta tables, near real time, with no pipeline to write. The source
+  publishes its changes (the *change feed*) to a *landing zone* in OneLake, and Fabric
+  merges them into the mirrored tables. The `MirroredDatabase` item also gets a read-only
+  SQL analytics endpoint.
+- **Azure SQL Database free offer** — a serverless General Purpose database with 100,000
+  vCore-seconds of compute and 32 GB of storage a month at no charge; when the compute runs
+  out it either pauses until the next month or starts billing, as configured.
+- **Serverless (Azure SQL)** — compute that scales between a minimum and maximum number of
+  vCores (virtual cores) with load, billed per second used, and can pause after an idle delay.
+- **Managed identity** — an Entra identity Azure creates for a resource itself. *System-
+  assigned* (SAMI) lives and dies with the resource; the SQL server's is the identity
+  mirroring writes into OneLake with.
+- **Contained database user** — a user that exists in one database, not as a server login.
+  `CREATE USER [name] WITH SID = ..., TYPE = E` creates one for an Entra application from
+  its application id, without the server looking the name up in the directory.
+- **Firewall rule (Azure SQL)** — an IP range allowed to reach the server's public
+  endpoint; the special `0.0.0.0` rule admits Azure's own services (Fabric among them).
+

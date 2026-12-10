@@ -53,8 +53,10 @@ Postgres ones row for row. Deployed and run over the Fabric REST, OneLake and SQ
 endpoints; notebooks, lakehouse and the build pipeline (`pl_intus_build`: bronze → silver →
 warehouse) in the folder layout Fabric's Git integration uses. Around it, `infra/azure/`
 (Bicep) declares an Azure Data Lake Storage Gen2 account the extract lands in, read by the
-lakehouse through a OneLake shortcut as the workspace's own identity, and a Log Analytics
-workspace for the storage logs: Entra ID sign-in throughout, no keys or passwords.
+lakehouse through a OneLake shortcut as the workspace's own identity; an Azure SQL
+database holding the CRM data as the system of record, mirrored into Fabric continuously;
+and a Log Analytics workspace for their logs. Entra ID sign-in throughout, no keys or
+passwords.
 
 The original phases are complete. `docs/BUILD_LOG.md` has the running narrative,
 `docs/DECISIONS.md` the design decisions with alternatives considered, and
@@ -204,6 +206,7 @@ make fabric-setup     # create the workspace on the capacity, if missing
 make fabric-azure     # deploy infra/azure/main.bicep and the Fabric connection to it
 make fabric-deploy    # create/update the items in fabric/workspace/, incl. the shortcut
 make fabric-upload    # verify data/raw-full against its manifest, upload to ADLS
+make fabric-crm-load  # the CRM datasets into Azure SQL, which Fabric mirrors
 make fabric-build     # run the bronze then silver notebooks
 make fabric-wh-deploy # tables, procedures and views into warehouse wh_intus
 make fabric-wh-build  # build the star schema (one transaction)

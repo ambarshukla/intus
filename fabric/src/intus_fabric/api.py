@@ -158,6 +158,20 @@ class FabricClient:
             raise FabricError("workspace identity was provisioned but is not reported")
         return identity
 
+    def ensure_workspace_role(
+        self, workspace_id: str, principal_id: str, principal_type: str, role: str
+    ) -> bool:
+        """Give a principal a workspace role; False if it already had one."""
+        for assignment in self._paged(f"/workspaces/{workspace_id}/roleAssignments"):
+            if assignment["principal"]["id"] == principal_id:
+                return False
+        self._request(
+            "POST",
+            f"/workspaces/{workspace_id}/roleAssignments",
+            json={"principal": {"id": principal_id, "type": principal_type}, "role": role},
+        )
+        return True
+
     def connections(self) -> list[dict[str, Any]]:
         return self._paged("/connections")
 
@@ -219,6 +233,63 @@ class FabricClient:
             "?shortcutConflictPolicy=CreateOrOverwrite",
             json=shortcut,
         ).json()
+
+    # -------------------------------------------------------------- mirroring
+
+    def start_mirroring(
+        self, workspace_id: str, mirror_id: str, wait_seconds: float = 120
+    ) -> dict[str, Any]:
+        """Start replicating and wait until it is running, or raise its error.
+
+        `startMirroring` answers 200 even for a definition the service then
+        rejects; the rejection only shows up in the status a few seconds
+        later (`Stopped` with an `error`), so the status is polled.
+        """
+        status = self.mirroring_status(workspace_id, mirror_id)
+        waited = 0.0
+        # A just-created mirror refuses to start while still `Initializing`
+        # (400 OperationNotAllowedInCurrentStatus).
+        while status.get("status") == "Initializing" and waited < wait_seconds:
+            self._sleep(5)
+            waited += 5
+            status = self.mirroring_status(workspace_id, mirror_id)
+        if status.get("status") == "Running":
+            return status
+        self._request(
+            "POST", f"/workspaces/{workspace_id}/mirroredDatabases/{mirror_id}/startMirroring"
+        )
+        waited = 0.0
+        while waited < wait_seconds:
+            self._sleep(5)
+            waited += 5
+            status = self.mirroring_status(workspace_id, mirror_id)
+            if status.get("error"):
+                raise FabricError(f"mirroring did not start: {status['error'].get('message')}")
+            if status.get("status") == "Running":
+                return status
+        raise FabricError(f"mirroring still {status.get('status')} after {wait_seconds:.0f}s")
+
+    def stop_mirroring(self, workspace_id: str, mirror_id: str) -> None:
+        """Stop replicating. Starting again reseeds every table from scratch."""
+        if self.mirroring_status(workspace_id, mirror_id).get("status") == "Running":
+            self._request(
+                "POST", f"/workspaces/{workspace_id}/mirroredDatabases/{mirror_id}/stopMirroring"
+            )
+
+    def mirroring_status(self, workspace_id: str, mirror_id: str) -> dict[str, Any]:
+        return self._request(
+            "POST", f"/workspaces/{workspace_id}/mirroredDatabases/{mirror_id}/getMirroringStatus"
+        ).json()
+
+    def tables_mirroring_status(self, workspace_id: str, mirror_id: str) -> list[dict[str, Any]]:
+        return (
+            self._request(
+                "POST",
+                f"/workspaces/{workspace_id}/mirroredDatabases/{mirror_id}/getTablesMirroringStatus",
+            )
+            .json()
+            .get("data", [])
+        )
 
     def items(self, workspace_id: str) -> list[Item]:
         return [

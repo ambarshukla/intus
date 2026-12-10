@@ -70,8 +70,37 @@ def test_log_analytics_has_a_daily_cap(template):
     assert "workspaceCapping" in workspace["properties"]
 
 
+def test_sql_server_takes_entra_sign_in_only_and_has_its_own_identity(template):
+    (server,) = _resources(template, "Microsoft.Sql/servers")
+    administrators = server["properties"]["administrators"]
+    assert administrators["azureADOnlyAuthentication"] is True
+    assert administrators["sid"] == "[parameters('adminObjectId')]"
+    # Mirroring publishes into OneLake as the server's system-assigned identity.
+    assert server["identity"]["type"] == "SystemAssigned"
+    assert "administratorLoginPassword" not in server["properties"]
+
+
+def test_crm_database_is_the_free_offer_and_pauses_rather_than_bills(template):
+    (database,) = _resources(template, "Microsoft.Sql/servers/databases")
+    assert database["sku"]["name"] == "GP_S_Gen5"
+    assert database["properties"]["useFreeLimit"] is True
+    assert database["properties"]["freeLimitExhaustionBehavior"] == "AutoPause"
+
+
+def test_client_firewall_rule_exists_only_when_an_ip_is_given(template):
+    rules = {r["name"]: r for r in _resources(template, "Microsoft.Sql/servers/firewallRules")}
+    loader = next(r for name, r in rules.items() if "loader" in name)
+    assert "empty(parameters('clientIp'))" in loader["condition"]
+
+
 def test_template_outputs_what_the_cli_reads(template):
-    assert {"dfsEndpoint", "landingContainer"} <= set(template["outputs"])
+    assert {
+        "dfsEndpoint",
+        "landingContainer",
+        "sqlServerFqdn",
+        "crmDatabase",
+        "sqlServerPrincipalId",
+    } <= set(template["outputs"])
 
 
 def _jwt(claims: dict) -> str:

@@ -19,6 +19,7 @@ def test_expected_items_are_present():
     found = {(f.display_name, f.type) for f in item_folders()}
     assert found == {
         ("lh_intus", "Lakehouse"),
+        ("mi_intus_crm", "MirroredDatabase"),
         ("nb_bronze", "Notebook"),
         ("nb_silver", "Notebook"),
         ("pl_intus_build", "DataPipeline"),
