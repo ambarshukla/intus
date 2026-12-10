@@ -257,7 +257,32 @@ Terms used in this project, expanded on first use in the docs and kept here.
 - **Microsoft Entra ID** — Microsoft's identity service (formerly Azure Active
   Directory), which issues the tokens for Fabric, OneLake and SQL.
 - **Device-code flow** — an OAuth 2.0 sign-in for command-line tools: the tool shows a
-  short code, and the user enters it at a Microsoft URL in any browser.
+  short code, and the user enters it at a Microsoft URL in any browser. Blocked by Entra
+  ID security defaults in some tenants, as a phishing risk.
+- **Authorization-code flow with PKCE** — the browser sign-in a desktop tool uses: it
+  opens the identity provider's page and receives the result on a localhost redirect.
+  PKCE (proof key for code exchange) ties the returned code to the tool that asked.
+- **Security defaults (Entra ID)** — the baseline protections Microsoft switches on for
+  tenants without Conditional Access: MFA for everyone, legacy and risky sign-ins blocked.
+- **Fabric Warehouse** — Fabric's T-SQL data warehouse item: tables stored as Delta in
+  OneLake, read-write over SQL, with transactions. Unlike a lakehouse's SQL analytics
+  endpoint, it can be written to with `INSERT`, `MERGE` and `UPDATE`.
+- **T-SQL (Transact-SQL)** — the SQL dialect of SQL Server, Azure SQL and Fabric.
+- **TDS (Tabular Data Stream)** — the SQL Server wire protocol; Fabric SQL endpoints
+  speak it on port 1433, so ODBC drivers and SQL tools connect as to SQL Server.
+- **Batch / `GO`** — a group of T-SQL statements sent to the server at once. `GO` is not
+  SQL but the separator line clients split on; `CREATE PROCEDURE`, `CREATE VIEW` and
+  `CREATE SCHEMA` must each begin a batch.
+- **Stored procedure** — named T-SQL code stored in the database and run with `EXEC`;
+  here, one per transform and `usp_build` running them all in one transaction.
+- **`NOT ENFORCED` constraint** — a primary, unique or foreign key that is declared for
+  the optimiser and tools but never checked. Fabric Warehouse allows no other kind.
+- **`IDENTITY` / `IDENTITY_INSERT`** — T-SQL's generated-key column, and the session
+  setting that allows inserting explicit values into it (used here for the `-1`
+  unknown members).
+- **Scalar UDF (user-defined function)** — a function returning one value. Fabric runs
+  one over a table efficiently only when it can turn it into part of the query; one
+  containing a correlated lookup was far too slow here (D-040).
 - **Item definition (Fabric)** — an item's content as a set of files (for a notebook,
   `notebook-content.py` plus `.platform`), the same files Git integration commits and
   the REST API accepts as base64 parts.

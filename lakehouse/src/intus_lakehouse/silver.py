@@ -17,7 +17,8 @@ import re
 from pathlib import Path
 
 _CREATE_TABLE = re.compile(
-    r"CREATE TABLE IF NOT EXISTS (?:intus\.silver|warehouse)\.(\w+)\s*"
+    # IF NOT EXISTS is optional: T-SQL (the Fabric warehouse) has no such clause.
+    r"CREATE TABLE (?:IF NOT EXISTS )?(?:intus\.silver|warehouse)\.(\w+)\s*"
     r"\((.*?)\)\s*(?:USING DELTA)?\s*;",
     re.DOTALL,
 )

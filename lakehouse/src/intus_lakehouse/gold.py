@@ -17,7 +17,8 @@ import re
 from pathlib import Path
 
 _CREATE_VIEW = re.compile(
-    r"CREATE OR REPLACE VIEW (?:reporting|intus\.gold)\.(\w+) AS\b(.*?);",
+    # OR ALTER is T-SQL's spelling (the Fabric warehouse).
+    r"CREATE OR (?:REPLACE|ALTER) VIEW (?:reporting|intus\.gold)\.(\w+) AS\b(.*?);",
     re.DOTALL,
 )
 #: A CTE's closing paren directly followed by the outer SELECT, with no

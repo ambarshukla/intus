@@ -1,11 +1,19 @@
 """`intus-fabric`: sign in, set up the workspace, upload, deploy, run.
 
-    intus-fabric login                 device-code sign-in (once)
+    intus-fabric login [--device-code] browser sign-in (once); device code if no browser
     intus-fabric status                who is signed in, capacity state, workspace items
     intus-fabric setup                 create the workspace on the capacity, if missing
     intus-fabric upload --data DIR     verify DIR against its manifest, upload to OneLake
     intus-fabric deploy                create/update the items in fabric/workspace/
     intus-fabric run NOTEBOOK...       run notebooks in order, stop at the first failure
+    intus-fabric wh-deploy             apply warehouse migrations, procedures and views
+    intus-fabric wh-build [--data DIR] refresh the lakehouse SQL endpoint, run usp_build
+    intus-fabric wh-dq-score --data DIR  score the latest build against DIR's defect manifest
+    intus-fabric parity [--dsn DSN]    compare reporting.* views with the Postgres warehouse
+
+The warehouse `wh_intus` is created once in the Fabric portal, not by this
+tool: Fabric refuses to provision a warehouse for this tool's sign-in
+(docs/DECISIONS.md D-038). Everything inside it is deployed from here.
 
 The workspace and capacity names default to the environment variables
 INTUS_FABRIC_WORKSPACE and INTUS_FABRIC_CAPACITY (see .env.example).
@@ -14,15 +22,18 @@ INTUS_FABRIC_WORKSPACE and INTUS_FABRIC_CAPACITY (see .env.example).
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 import time
+from datetime import date
 from pathlib import Path
 
 from intus_fabric import auth
 from intus_fabric.api import FabricClient, FabricError
 from intus_fabric.deploy import deploy
 from intus_fabric.onelake import OneLakeWriter
+from intus_fabric.warehouse import WAREHOUSE, WarehouseError
 
 LAKEHOUSE = "lh_intus"
 
@@ -40,12 +51,107 @@ def _require_active(client: FabricClient, capacity: str) -> None:
         raise FabricError(f"capacity {capacity!r} is {state}: resume it in the Azure portal first")
 
 
+def _warehouse_connection(client: FabricClient, workspace_id: str):
+    from intus_fabric import warehouse
+
+    item = client.find_item(workspace_id, WAREHOUSE, "Warehouse")
+    if not item:
+        raise FabricError(f"{WAREHOUSE} not found: create it once in the Fabric portal (D-038)")
+    return warehouse.connect(client.warehouse_server(workspace_id, item.id))
+
+
+def _wh_deploy(client: FabricClient, workspace_id: str, args: argparse.Namespace) -> int:
+    from intus_fabric import warehouse
+
+    with _warehouse_connection(client, workspace_id) as connection:
+        for name in warehouse.deploy(connection):
+            print(f"  applied {name}")
+    return 0
+
+
+def _wh_build(client: FabricClient, workspace_id: str, args: argparse.Namespace) -> int:
+    from intus_fabric import warehouse
+
+    seed = scale = as_of = None
+    if args.data:
+        manifest = json.loads((args.data / "manifest.json").read_text(encoding="utf-8"))
+        seed, scale = manifest["seed"], manifest["scale"]
+        as_of = date.fromisoformat(manifest["as_of_date"])
+
+    lakehouse = client.find_item(workspace_id, LAKEHOUSE, "Lakehouse")
+    if not lakehouse:
+        raise FabricError(f"{LAKEHOUSE} not found")
+    print("refreshing the lakehouse SQL endpoint ...", flush=True)
+    client.refresh_sql_endpoint(workspace_id, lakehouse.id)
+
+    started = time.monotonic()
+    print("running warehouse.usp_build ...", flush=True)
+    with _warehouse_connection(client, workspace_id) as connection:
+        result = warehouse.build(connection, seed, scale, as_of)
+    print(
+        f"  run {result.run_id}: {result.exceptions} data-quality exception(s), "
+        f"{time.monotonic() - started:.0f}s"
+    )
+    return 0
+
+
+def _wh_dq_score(client: FabricClient, workspace_id: str, args: argparse.Namespace) -> int:
+    from intus_fabric import warehouse
+    from intus_warehouse.dq import format_scorecard, score_detections
+
+    with _warehouse_connection(client, workspace_id) as connection:
+        run_id = warehouse.latest_run_id(connection)
+        if run_id is None:
+            raise WarehouseError("no successful build to score: run `intus-fabric wh-build`")
+        detected = warehouse.detected_exceptions(connection, run_id)
+    scorecard = score_detections(args.data, detected, run_id)
+    print(format_scorecard(scorecard))
+    return 0 if scorecard.all_implemented_rules_perfect else 1
+
+
+def _parity(client: FabricClient, workspace_id: str, args: argparse.Namespace) -> int:
+    import psycopg
+
+    from intus_fabric import warehouse
+    from intus_lakehouse.parity import VIEWS, all_match, compare_view, format_report
+    from intus_lakehouse.warehouse_source import fetch_view as fetch_postgres_view
+    from intus_warehouse import db
+
+    with (
+        psycopg.connect(args.dsn or db.dsn()) as postgres,
+        _warehouse_connection(client, workspace_id) as fabric,
+    ):
+        results = tuple(
+            compare_view(
+                view, *fetch_postgres_view(postgres, view), *warehouse.fetch_view(fabric, view)
+            )
+            for view in VIEWS
+        )
+    print(
+        format_report(
+            results,
+            title="parity: wh_intus reporting.* (Fabric) vs. reporting.* (Postgres)",
+            label="fabric",
+        )
+    )
+    return 0 if all_match(results) else 1
+
+
+WAREHOUSE_COMMANDS = {
+    "wh-deploy": _wh_deploy,
+    "wh-build": _wh_build,
+    "wh-dq-score": _wh_dq_score,
+    "parity": _parity,
+}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="intus-fabric")
     parser.add_argument("--workspace", default=os.environ.get("INTUS_FABRIC_WORKSPACE"))
     parser.add_argument("--capacity", default=os.environ.get("INTUS_FABRIC_CAPACITY"))
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("login")
+    login = commands.add_parser("login")
+    login.add_argument("--device-code", action="store_true")
     commands.add_parser("status")
     commands.add_parser("setup")
     upload = commands.add_parser("upload")
@@ -53,10 +159,17 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("deploy")
     run = commands.add_parser("run")
     run.add_argument("notebooks", nargs="+")
+    commands.add_parser("wh-deploy")
+    wh_build = commands.add_parser("wh-build")
+    wh_build.add_argument("--data", type=Path, help="extract whose manifest the run records")
+    wh_score = commands.add_parser("wh-dq-score")
+    wh_score.add_argument("--data", type=Path, required=True)
+    parity = commands.add_parser("parity")
+    parity.add_argument("--dsn", help="Postgres DSN (default: $INTUS_PG_DSN or local docker)")
     args = parser.parse_args(argv)
 
     if args.command == "login":
-        print(f"signed in as {auth.login()}")
+        print(f"signed in as {auth.login(device_code=args.device_code)}")
         return 0
     if not args.workspace or not args.capacity:
         parser.error("set --workspace/--capacity or INTUS_FABRIC_WORKSPACE/INTUS_FABRIC_CAPACITY")
@@ -99,7 +212,11 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"running {name} ...", flush=True)
                 client.run_notebook(workspace_id, notebook.id)
                 print(f"  {name} completed in {time.monotonic() - started:.0f}s")
-    except (FabricError, auth.NotSignedInError) as error:
+        elif args.command in WAREHOUSE_COMMANDS:
+            _require_active(client, args.capacity)
+            workspace_id = _workspace_id(client, args.workspace)
+            return WAREHOUSE_COMMANDS[args.command](client, workspace_id, args)
+    except (FabricError, WarehouseError, auth.NotSignedInError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     return 0

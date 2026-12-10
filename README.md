@@ -43,12 +43,14 @@ generators declare is masked, checked against the classification rather than by 
 **`powerbi/` — consumption.** A DirectQuery dashboard over `intus.gold.*` with RLS roles
 mirroring the Unity Catalog personas, so the same access rules hold at the last hop.
 
-**`fabric/` — the same model on Microsoft Fabric (in progress).** Spark notebooks land
-the extract in a lakehouse (bronze as delivered, silver typed, with no silent cast loss),
-and a T-SQL warehouse will build the star schema from silver with `MERGE`-based SCD2.
-Deployed and run over the Fabric REST and OneLake APIs from item folders in the layout
-Fabric's Git integration uses. So far: bronze and silver, 24/24 tables matching the
-manifest at full scale.
+**`fabric/` — the same model on Microsoft Fabric.** Spark notebooks land the extract in
+a lakehouse (bronze as delivered, silver typed, with no silent cast loss), and a T-SQL
+warehouse builds the star schema from silver: stored procedures with `MERGE`-based SCD2,
+the 19 data-quality rules, and invariant checks inside the build's transaction standing
+in for the constraints Fabric does not enforce. At full scale the warehouse catches all
+66 seeded defects with no false positives, and its seven reporting views equal the
+Postgres ones row for row. Deployed and run over the Fabric REST, OneLake and SQL
+endpoints; notebooks and lakehouse in the folder layout Fabric's Git integration uses.
 
 The original phases are complete. `docs/BUILD_LOG.md` has the running narrative,
 `docs/DECISIONS.md` the design decisions with alternatives considered, and
@@ -193,12 +195,19 @@ The Fabric port (`INTUS_FABRIC_WORKSPACE` and `INTUS_FABRIC_CAPACITY` in `.env`;
 capacity must be running):
 
 ```bash
-make fabric-login    # one-time device-code sign-in with your own account
-make fabric-setup    # create the workspace on the capacity, if missing
-make fabric-deploy   # create/update the lakehouse and notebooks from fabric/workspace/
-make fabric-upload   # verify data/raw-full against its manifest, upload to OneLake
-make fabric-build    # run the bronze then silver notebooks
+make fabric-login     # one-time browser sign-in with your own account
+make fabric-setup     # create the workspace on the capacity, if missing
+make fabric-deploy    # create/update the lakehouse and notebooks from fabric/workspace/
+make fabric-upload    # verify data/raw-full against its manifest, upload to OneLake
+make fabric-build     # run the bronze then silver notebooks
+make fabric-wh-deploy # tables, procedures and views into warehouse wh_intus
+make fabric-wh-build  # build the star schema (one transaction)
+make fabric-dq-score  # score the build against the defect manifest
+make fabric-parity    # compare the reporting views with Postgres (same extract in both)
 ```
+
+Create the warehouse `wh_intus` once in the Fabric portal first: Fabric refuses to
+provision it for this tool's sign-in (`docs/DECISIONS.md` D-038).
 
 The dashboard: open `powerbi/intus_exec_dashboard.pbix` in
 [Power BI Desktop](https://www.microsoft.com/en-us/power-platform/products/power-bi/desktop)

@@ -2,6 +2,59 @@
 
 Newest first. One entry per merged change; what was built and what was learned.
 
+## 2026-12-10 — Fabric port, part 2: the warehouse `wh_intus`, at parity with Postgres
+
+The star schema, its 19 data-quality rules and the seven reporting views, ported to a
+Fabric Warehouse in T-SQL, reading `lh_intus.silver.*` across databases (D-037).
+`fabric/warehouse/` holds three migrations (tables, applied once, checksummed), one stored
+procedure per Postgres transform file, `usp_assert_invariants`, `usp_build` (the whole
+build in one transaction) and the views. `intus-fabric wh-deploy | wh-build | wh-dq-score |
+parity` apply, run and check it. Parity and DQ scoring reuse the tested cores from
+`lakehouse/` and `warehouse/` (`compare_view`, now also `score_detections`).
+
+**Probed before designing (predictions first):**
+
+| Prediction | Result |
+|---|---|
+| Explicit `-1` into an `IDENTITY` column is refused | ❌ works with `SET IDENTITY_INSERT`; IDENTITY must be `bigint`, values are large and not sequential |
+| `MERGE` works, maybe without `WHEN NOT MATCHED BY SOURCE` | ✅ works, **with** `NOT MATCHED BY SOURCE`; `IS DISTINCT FROM` too |
+| PK/FK/UNIQUE only as `NOT ENFORCED`; no CHECK | ✅ a duplicate primary key inserts silently; also no `DEFAULT`, no `CREATE INDEX`, no extended properties |
+| Scalar functions refused | ❌ accepted, but see "found live" below |
+| No `text`/`nvarchar`, `varchar` only | ✅ (and no `tinyint`) |
+| Cross-database reads and DDL+DML in one transaction work | ✅ including `MERGE` and `TRUNCATE` rolled back |
+
+**Predictions for the first full build, then checked:**
+
+| Prediction | Result |
+|---|---|
+| Builds, invariants pass | ✅ after one fix (below) |
+| 19/19 rules at 100% recall, 0 false positives, as Postgres | ✅ 66/66 seeded defects, 0 false positives |
+| 7/7 views equal Postgres on the same extract | ✅ 6,512 rows, first try; 15/15 tables equal row counts |
+| Under five minutes on F2 | ❌ the first attempt was stopped after 10+ minutes; after the fix, 78 s (58 s on rerun) |
+
+**Found live:**
+- **A scalar function with a correlated lookup was not turned into a join.** `employee_key_best`
+  (`TOP 1` over `dim_employee`) took over ten minutes on the 520,402-row
+  `fact_ai_usage` insert before the build was killed (the plan was not inspected; the
+  time says per-row evaluation). Replaced by two joins per fact,
+  in-force version and current version (D-040): the whole build then took 78 s.
+- **Killing the build left nothing behind**: no run row, `dim_employee` back to its unknown
+  member alone. The one-transaction design held under a real abort.
+- **pyodbc reports an error in a later statement of a multi-statement batch only when
+  the client steps through the results (`nextset()`).** The first deploy recorded
+  migrations 002 and 003 as applied while their tables did not exist. The runner now
+  drains every batch, so any statement's error surfaces; the two records were deleted
+  and the migrations re-applied.
+- `SET XACT_ABORT` is refused; the build's `TRY/CATCH` does the rollback instead.
+- A `NOT ENFORCED` foreign key still blocks `DROP TABLE` on the referenced table.
+- **Fabric would not provision a warehouse for this tool's sign-in** (`PowerBIFeatureDisabled`
+  under a misleading "use MFA" message, although the token carried MFA); the portal
+  created it at once (D-038). Separately, the tenant's security defaults started refusing
+  the device-code sign-in (AADSTS530035), so `login` now opens the browser (D-035).
+- Rerun: same 66 exceptions, all 3,671 dimension rows keep their surrogate keys.
+  Negative test: a duplicate `dim_product` key injected in a transaction made
+  `usp_assert_invariants` raise `dim_product.product_key unique: 1`; rolled back.
+
 ## 2026-12-09 — Fabric port, part 1: lakehouse bronze and silver on Microsoft Fabric
 
 New workspace member `fabric/`: a lakehouse `lh_intus` (schemas enabled) and two Spark

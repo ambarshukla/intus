@@ -1,6 +1,6 @@
 """Microsoft Entra ID tokens for the Fabric REST, OneLake and SQL endpoints.
 
-One interactive sign-in (device-code flow), then silent refresh. The flow uses
+One interactive browser sign-in, then silent refresh. The flow uses
 a public client application, so there is no client secret anywhere: the user
 proves who they are in a browser, and every call made afterwards runs with
 exactly that user's permissions, nothing broader.
@@ -51,9 +51,21 @@ def _app() -> msal.PublicClientApplication:
     return msal.PublicClientApplication(AZURE_CLI_CLIENT_ID, authority=AUTHORITY, token_cache=cache)
 
 
-def login() -> str:
-    """Interactive device-code sign-in; returns the signed-in username."""
+def login(device_code: bool = False) -> str:
+    """Interactive sign-in; returns the signed-in username.
+
+    The default opens the system browser (authorization code with PKCE,
+    redirected to a one-off localhost port). The device-code flow is kept
+    behind a flag for machines with no browser, but tenants on Entra ID
+    security defaults may block it outright (AADSTS530035): it is a common
+    phishing vector, so Microsoft treats it as unsafe there.
+    """
     app = _app()
+    if not device_code:
+        result = app.acquire_token_interactive(scopes=[FABRIC_SCOPE], prompt="select_account")
+        if "access_token" not in result:
+            raise RuntimeError(f"sign-in failed: {result.get('error_description')}")
+        return result.get("id_token_claims", {}).get("preferred_username", "<unknown>")
     flow = app.initiate_device_flow(scopes=[FABRIC_SCOPE])
     if "user_code" not in flow:
         raise RuntimeError(f"device flow failed to start: {flow.get('error_description')}")
